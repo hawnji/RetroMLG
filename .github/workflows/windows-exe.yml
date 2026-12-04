@@ -1,12 +1,12 @@
 name: windows-exe
-# Builds RetroMLG-windows.zip (RetroMLG.exe + configs/roms/runs folders). Download it from the run's Artifacts.
+# Builds RetroMLG-windows.zip (RetroMLG.exe + configs/roms/runs folders).
+# Not run on every push/PR (slow). Run it on demand: Actions tab > windows-exe > "Run workflow"
+# (zip appears under the run's Artifacts), or push a version tag (git tag v0.2 && git push origin v0.2)
+# to also attach the zip to a GitHub Release.
 on:
   workflow_dispatch:
   push:
-    branches: [main]
     tags: ["v*"]
-  pull_request:
-    paths: ["packaging/**", "src/**", "configs/**", "requirements.txt", ".github/workflows/windows-exe.yml"]
 
 env:
   STABLE_RETRO_VERSION: "1.0.2"
