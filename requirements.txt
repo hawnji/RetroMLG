@@ -4,5 +4,6 @@ stable-baselines3>=2.3
 torch>=2.2
 numpy>=1.26
 pygame>=2.5
+imageio-ffmpeg>=0.5
 tensorboard>=2.15
 pytest>=8

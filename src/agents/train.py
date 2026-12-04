@@ -3,7 +3,7 @@
     python -m src.agents.train --config nes/SuperMarioBros-Nes --n-envs 8 --watch
     python -m src.agents.train --config genesis/Airstriker-Genesis --timesteps 2000   # no ROM needed
 
-Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, checkpoints/, final_model.zip}
+Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, checkpoints/, videos/, final_model.zip}
     python -m src.agents.train --config ... --watch --view spotlight --reset-mode sync
 
 Watch window keys: SPACE pause training, H hide screens (full speed), V cycle grid/spotlight/solo,
@@ -14,6 +14,7 @@ Their idle steps are left out of PPO updates, so training data stays clean.
 Games without a reward config train on curiosity (RND novelty bonus), see src/rewards/curiosity.py:
     python -m src.agents.train --config retro:Airstriker-Genesis-v0          # any installed game, no config
     python -m src.agents.train --config nes/SuperMarioBros-Nes --curiosity mix  # config reward + novelty
+--record mp4|gif|both|off: every new best episode is saved to videos/ (newest --record-keep kept).
 """
 from __future__ import annotations
 
@@ -31,7 +32,9 @@ from stable_baselines3.common.logger import configure
 from src.config import RUNS_DIR, game_slug, load_config
 from src.manual.viewer import VIEWS
 from src.agents.masked_buffer import FrozenMaskCallback, MaskedRolloutBuffer
+from src.env.recorder import BestRecorder
 from src.env.sync import RESET_MODES
+from src.tools.video import RECORD_CHOICES, record_formats
 from src.env.vec import MAX_ENVS, make_vec_env
 from src.rewards.curiosity import CURIOSITY_MODES, VecRND, resolve_mode
 
@@ -115,6 +118,19 @@ def rnd_state_for(model_path: str | Path) -> Path | None:
             return d / "rnd.pt"
     return None
 
+class RecordBestCallback(BaseCallback):
+    """Saves a video of each new best episode (see src/env/recorder.py)."""
+
+    def __init__(self, recorder: BestRecorder):
+        super().__init__()
+        self.recorder = recorder
+
+    def _on_step(self) -> bool:
+        best = self.recorder.update(self.locals["dones"], self.locals["infos"], self.num_timesteps)
+        if best is not None:
+            self.logger.record("rollout/best_ep_rew", best)
+        return True
+
 
 class StopFileCallback(BaseCallback):
     """Stop cleanly (model still saved) once `path` exists. The launcher uses it as a Stop button."""
@@ -147,6 +163,9 @@ def parse_args(argv=None):
                    help="RND novelty bonus: auto (default: on only if the config has no reward rules), "
                         "off, mix (config reward + novelty) or only (novelty only)")
     p.add_argument("--curiosity-coef", type=float, default=1.0, help="weight of the novelty bonus")
+    p.add_argument("--record", choices=RECORD_CHOICES, default="mp4",
+                   help="save each new best episode as video in <run>/videos (off to disable)")
+    p.add_argument("--record-keep", type=int, default=5, help="newest best-run videos to keep (0 = all)")
     p.add_argument("--watch-fps", type=float, default=30, help="window redraws per second while watching")
     p.add_argument("--n-steps", type=int, default=None, help="PPO rollout length per env (overrides config)")
     p.add_argument("--checkpoint-every", type=int, default=100_000, help="timesteps between checkpoints")
@@ -171,7 +190,10 @@ def main(argv=None) -> Path:
     (run_dir / "args.json").write_text(json.dumps(vars(a), indent=2))
     print(f"run dir: {run_dir}")
 
-    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"), reset_mode=a.reset_mode)
+    formats = record_formats(a.record)
+    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"), reset_mode=a.reset_mode,
+                       record=bool(formats))
+    recorder = BestRecorder(env, run_dir / "videos", formats, fps=60 / cfg["frame_skip"], keep=a.record_keep)
     curiosity = resolve_mode(cfg, a.curiosity)
     rnd = None
     if curiosity != "off":
@@ -203,6 +225,8 @@ def main(argv=None) -> Path:
         callbacks.append(FrozenMaskCallback())
     if rnd is not None:
         callbacks.append(CuriosityCallback(rnd, run_dir / "rnd.pt"))
+    if formats:
+        callbacks.append(RecordBestCallback(recorder))
     if a.stop_file:
         callbacks.append(StopFileCallback(a.stop_file))
     if a.watch:
@@ -215,6 +239,7 @@ def main(argv=None) -> Path:
         model.save(run_dir / "final_model")
         if rnd is not None:
             rnd.save(run_dir / "rnd.pt")
+        recorder.finish()
         env.close()
     print(f"saved {run_dir / 'final_model.zip'}")
     return run_dir
