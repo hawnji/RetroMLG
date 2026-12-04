@@ -4,7 +4,7 @@
 import os
 import sys
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 sys.path.insert(0, ROOT)  # so collect_submodules("src") can import our package
@@ -12,11 +12,14 @@ sys.path.insert(0, ROOT)  # so collect_submodules("src") can import our package
 datas, binaries = [], []
 hidden = collect_submodules("src") + ["src.agents.train", "src.agents.play", "src.manual.manual_play",
                                       "src.tools.import_roms"]
-for pkg in ("stable_retro", "pygame"):
+for pkg in ("stable_retro", "pygame", "stable_baselines3"):  # these read data files at import
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hidden += h
+
+for dist in ("stable-baselines3", "gymnasium", "stable-retro", "torch", "numpy", "pygame"):
+    datas += copy_metadata(dist)
 
 a = Analysis(
     [os.path.join(ROOT, "packaging", "entry.py")],
