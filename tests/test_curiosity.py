@@ -4,6 +4,7 @@ import csv
 import gymnasium as gym
 import numpy as np
 import pytest
+import torch
 from stable_baselines3.common.vec_env import DummyVecEnv
 
 from src.agents import train
@@ -62,13 +63,21 @@ def test_novelty_drops_for_seen_screens():
 
 def test_train_untuned_game_with_curiosity(tmp_path):
     run = train.main(["--config", AUTO_GAME, "--timesteps", "256", "--n-envs", "2", "--n-steps", "64",
+                      "--checkpoint-every", "128",
                       "--runs-dir", str(tmp_path)])
     assert (run / "rnd.pt").exists()
     with open(run / "logs" / "progress.csv") as f:
         row = next(csv.DictReader(f))
     assert float(row["rnd/int_raw"]) > 0
-    # resume picks up the saved RND state; mix mode also works
-    run2 = train.main(["--config", AUTO_GAME, "--curiosity", "mix", "--timesteps", "128", "--n-envs", "1",
-                       "--n-steps", "64", "--resume", str(run / "final_model.zip"), "--runs-dir", str(tmp_path)])
-    assert (run2 / "rnd.pt").exists()
+    # resume by run dir (continues in place) reloads the saved RND state; mix mode also works
+    saved = torch.load(run / "rnd.pt", weights_only=False)["obs_rms"][2]
+    run2 = train.main(["--resume", str(run), "--curiosity", "mix", "--timesteps", "128", "--n-envs", "1",
+                       "--n-steps", "64", "--runs-dir", str(tmp_path)])
+    assert run2 == run
+    assert torch.load(run / "rnd.pt", weights_only=False)["obs_rms"][2] > saved  # kept counting, not reset
+    # resume from a checkpoint file also finds it
+    ckpt = next((run / "checkpoints").glob("*.zip"))
+    run3 = train.main(["--resume", str(ckpt), "--timesteps", "64", "--n-envs", "1", "--n-steps", "64",
+                       "--runs-dir", str(tmp_path)])
+    assert (run3 / "rnd.pt").exists()
     assert train.rnd_state_for(run / "checkpoints" / "x.zip") == run / "rnd.pt"

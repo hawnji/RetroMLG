@@ -2,7 +2,7 @@
 
     RetroMLG.exe                       open the launcher window
     RetroMLG.exe train --config ...    same flags as python -m src.agents.train
-    RetroMLG.exe play|manual|import ...
+    RetroMLG.exe play|manual|import|graphs ...
     RetroMLG.exe video-test [dir]      check the bundled video encoder
 
 The window runs each task as a child process (the same exe with a sub-command), so the launcher
@@ -23,8 +23,10 @@ COMMANDS = {
     "play": "src.agents.play",
     "manual": "src.manual.manual_play",
     "import": "src.tools.import_roms",
+    "graphs": "src.tools.graphs",
     "video-test": "src.tools.video",  # writes a test MP4 + GIF: checks the bundled encoder works
 }
+NEW_RUN = "New run"
 
 
 def run_command(cmd: str, argv: list[str]) -> None:
@@ -73,10 +75,18 @@ def installed_games() -> list[str]:
 def list_runs() -> list[str]:
     """Run dirs that hold a model, newest first, relative to runs/."""
     from src.config import RUNS_DIR
-    runs = [d for d in RUNS_DIR.glob("*/*") if d.is_dir() and
-            ((d / "final_model.zip").exists() or any((d / "checkpoints").glob("*.zip")))]
-    runs.sort(key=lambda d: d.name, reverse=True)
-    return [d.relative_to(RUNS_DIR).as_posix() for d in runs]
+    from src.runs import list_runs as _list_runs
+    return [d.relative_to(RUNS_DIR).as_posix() for d in _list_runs(RUNS_DIR)]
+
+
+def checkpoint_choices(run: Path) -> dict[str, str]:
+    """Launcher label -> --checkpoint value for every saved model of a run, most trained first."""
+    from src.runs import list_models
+    out = {}
+    for i, m in enumerate(list_models(run)):
+        label = m.label + ("  (latest)" if i == 0 else "")
+        out[label] = "final" if m.final else str(m.steps)
+    return out
 
 
 VIEW_CHOICES = {
@@ -145,26 +155,41 @@ class Launcher:
         self._row(t, 5, "Curiosity", self._choice(t, self.curiosity, CURIOSITY_CHOICES))
         self.record = tk.StringVar(value="mp4")
         self._row(t, 6, "Record best runs", self._choice(t, self.record, RECORD_CHOICES))
-        ttk.Button(t, text="Start training", command=self.train).grid(row=7, column=0, sticky="w", pady=6)
+        self.resume_run = tk.StringVar(value=NEW_RUN)
+        self.resume_box = ttk.Combobox(t, textvariable=self.resume_run, state="readonly", width=44)
+        self.resume_box.bind("<<ComboboxSelected>>", lambda _e: self._fill_ckpts(self.resume_run, self.resume_ckpt))
+        self._row(t, 7, "Start from", self.resume_box)
+        self.resume_ckpt = self._ckpt_box(t)
+        self._row(t, 8, "Checkpoint", self.resume_ckpt)
+        self.live_graphs = tk.BooleanVar(value=True)
+        ttk.Checkbutton(t, text="Open live graphs (reward over time)", variable=self.live_graphs).grid(
+            row=9, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Button(t, text="Start training", command=self.train).grid(row=10, column=0, sticky="w", pady=6)
 
         # Watch
         w = ttk.Frame(tabs, padding=8)
         tabs.add(w, text="Watch agent")
         self.run = tk.StringVar()
         self.run_box = ttk.Combobox(w, textvariable=self.run, state="readonly", width=44)
+        self.run_box.bind("<<ComboboxSelected>>", lambda _e: self._fill_ckpts(self.run, self.play_ckpt))
         self._row(w, 0, "Trained run", self.run_box)
+        self.play_ckpt = self._ckpt_box(w)
         self.play_envs = tk.IntVar(value=1)
         self.speed = tk.StringVar(value="1")
-        self._row(w, 1, "Instances", ttk.Spinbox(w, from_=1, to=16, textvariable=self.play_envs, width=6))
-        self._row(w, 2, "Speed (0 = max)", ttk.Combobox(w, textvariable=self.speed, width=6,
+        self._row(w, 1, "Checkpoint", self.play_ckpt)
+        self._row(w, 2, "Instances", ttk.Spinbox(w, from_=1, to=16, textvariable=self.play_envs, width=6))
+        self._row(w, 3, "Speed (0 = max)", ttk.Combobox(w, textvariable=self.speed, width=6,
                                                        values=["0.5", "1", "2", "4", "8", "16", "0"]))
         self.play_view = tk.StringVar(value="spotlight")
         self.play_reset = tk.StringVar(value="continuous")
-        self._row(w, 3, "View", self._choice(w, self.play_view, VIEW_CHOICES))
-        self._row(w, 4, "Restart", self._choice(w, self.play_reset, RESET_CHOICES))
+        self._row(w, 4, "View", self._choice(w, self.play_view, VIEW_CHOICES))
+        self._row(w, 5, "Restart", self._choice(w, self.play_reset, RESET_CHOICES))
         self.play_record = tk.StringVar(value="mp4")
-        self._row(w, 5, "Record best runs", self._choice(w, self.play_record, RECORD_CHOICES))
-        ttk.Button(w, text="Watch", command=self.play).grid(row=6, column=0, sticky="w", pady=6)
+        self._row(w, 6, "Record best runs", self._choice(w, self.play_record, RECORD_CHOICES))
+        wb = ttk.Frame(w)
+        wb.grid(row=7, column=0, columnspan=2, sticky="w", pady=6)
+        ttk.Button(wb, text="Watch", command=self.play).pack(side="left")
+        ttk.Button(wb, text="Graphs", command=self.graphs).pack(side="left", padx=6)
 
         # Manual
         m = ttk.Frame(tabs, padding=8)
@@ -199,6 +224,24 @@ class Launcher:
         box.bind("<<ComboboxSelected>>", lambda _e: var.set(rev[shown.get()]))
         return box
 
+    def _ckpt_box(self, parent):
+        box = self.ttk.Combobox(parent, state="readonly", width=44)
+        box.choices = {}
+        return box
+
+    def _fill_ckpts(self, run_var, box):
+        """List the saved models of the run in `run_var` (most trained first, selected by default)."""
+        from src.config import RUNS_DIR
+        run = run_var.get()
+        box.choices = {} if not run or run == NEW_RUN else checkpoint_choices(RUNS_DIR / run)
+        box["values"] = list(box.choices)
+        if box.get() not in box.choices:
+            box.set(next(iter(box.choices), ""))
+
+    @staticmethod
+    def _ckpt_value(box) -> str | None:
+        return box.choices.get(box.get())
+
     def _row(self, parent, row, label, widget):
         self.ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
         widget.grid(row=row, column=1, sticky="w", padx=6, pady=2)
@@ -212,6 +255,11 @@ class Launcher:
         self.run_box["values"] = runs
         if self.run.get() not in runs:
             self.run.set(runs[0] if runs else "")
+        self.resume_box["values"] = [NEW_RUN, *runs]
+        if self.resume_run.get() not in runs:
+            self.resume_run.set(NEW_RUN)
+        self._fill_ckpts(self.run, self.play_ckpt)
+        self._fill_ckpts(self.resume_run, self.resume_ckpt)
 
     def write(self, text: str):
         self.log.configure(state="normal")
@@ -219,18 +267,21 @@ class Launcher:
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    def start(self, name: str, *args: str, stop_file: Path | None = None):
+    def start(self, name: str, *args: str, stop_file: Path | None = None, on_run_dir=None):
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
         p = subprocess.Popen(child_cmd(*args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, text=True, errors="replace", creationflags=flags, env=env)
         self.procs.append((name, p, stop_file))
         self.write(f"\n--- {name} started ---\n")
-        threading.Thread(target=self._pump, args=(name, p), daemon=True).start()
+        threading.Thread(target=self._pump, args=(name, p, on_run_dir), daemon=True).start()
 
-    def _pump(self, name, p):
+    def _pump(self, name, p, on_run_dir=None):
         for line in p.stdout:
             self.root.after(0, self.write, line)
+            if on_run_dir and line.startswith("run dir: "):
+                self.root.after(0, on_run_dir, Path(line[len("run dir: "):].strip()))
+                on_run_dir = None
         code = p.wait()
         self.root.after(0, self.write, f"--- {name} finished (exit {code}) ---\n")
         self.root.after(0, self.refresh)
@@ -251,15 +302,35 @@ class Launcher:
                 "--curiosity", self.curiosity.get()]
         if self.watch.get():
             args.append("--watch")
-        self.start(f"train {self.game.get()}", *args, stop_file=stop)
+        name = f"train {self.game.get()}"
+        if self.resume_run.get() != NEW_RUN:
+            from src.config import RUNS_DIR
+            run = RUNS_DIR / self.resume_run.get()
+            del args[1:3]  # the run's own config
+            args += ["--resume", run, "--checkpoint", self._ckpt_value(self.resume_ckpt) or "latest"]
+            name = f"train {self.resume_run.get()} (resumed)"
+        self.start(name, *args, stop_file=stop, on_run_dir=self.open_graphs if self.live_graphs.get() else None)
+
+    def open_graphs(self, run: Path):
+        from src.tools.graphs import GraphWindow
+        try:
+            GraphWindow(run, master=self.root)
+        except Exception as e:  # noqa: BLE001 - never let a graph window take the launcher down
+            self.write(f"could not open graphs: {e}\n")
+
+    def graphs(self):
+        from src.config import RUNS_DIR
+        if self.run.get():
+            self.open_graphs(RUNS_DIR / self.run.get())
 
     def play(self):
         from src.config import RUNS_DIR
         if not self.run.get():
             self.write("No trained runs yet. Train first (a checkpoint is saved every 100k steps).\n")
             return
-        self.start(f"watch {self.run.get()}", "play", "--run", RUNS_DIR / self.run.get(),
-                   "--n-envs", self.play_envs.get(), "--speed", self.speed.get(),
+        ckpt = self._ckpt_value(self.play_ckpt) or "latest"
+        self.start(f"watch {self.run.get()} @ {ckpt}", "play", "--run", RUNS_DIR / self.run.get(),
+                   "--checkpoint", ckpt, "--n-envs", self.play_envs.get(), "--speed", self.speed.get(),
                    "--view", self.play_view.get(), "--reset-mode", self.play_reset.get(),
                    "--record", self.play_record.get())
 
