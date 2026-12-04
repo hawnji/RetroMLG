@@ -17,8 +17,10 @@ pytest -q          # runs fully without any ROM (uses Airstriker, a free ROM bun
 Download `RetroMLG-windows.zip` from the latest **windows-exe** workflow run (Actions tab → run → Artifacts),
 or from a GitHub Release, unzip it anywhere, and double-click `RetroMLG.exe`. The launcher has Train /
 Watch agent / Play yourself tabs, an Import ROMs button and a Stop button (training saves its model first).
+**Start from** on the Train tab continues a saved run from any checkpoint, **Checkpoint** on the Watch tab picks
+which saved model to watch, and **Graphs** (or *Open live graphs* when training) shows reward over time.
 `configs/`, `roms/` and `runs/` sit next to the exe. The same commands work from a terminal:
-`RetroMLG.exe train --config nes/SuperMarioBros-Nes --n-envs 8 --watch` (also `play`, `manual`, `import`).
+`RetroMLG.exe train --config nes/SuperMarioBros-Nes --n-envs 8 --watch` (also `play`, `manual`, `import`, `graphs`).
 From source, `python -m src.app` opens the same launcher.
 
 Stable-Retro has no Windows wheels, so CI cross-compiles one with MinGW
@@ -52,7 +54,20 @@ python -m src.agents.train --config genesis/Airstriker-Genesis --n-envs 4 --time
 - `--reset-mode continuous|sync`: `continuous` (default) restarts each instance as soon as it fails. `sync` lets every instance play until it fails (finished ones wait, greyed out), then restarts them all together. Waiting instances' idle steps are dropped from the PPO update (logged as `rollout/trained_fraction`), so sync mode doesn't pollute training, but it does spend some steps idle.
 - `--record mp4|gif|both|off` (default `mp4`): each time an episode beats the best return so far, it is saved as a video in `runs/<game>/<time>/videos/best_<step>_R<return>.mp4`, at real-time speed and 2x size. Only the newest 5 are kept (`--record-keep N`, 0 keeps all). Encoding runs in the background with the ffmpeg that ships in `imageio-ffmpeg`, so nothing else needs installing. GIFs are capped at 15 fps and get large for long episodes.
 - Training always runs as fast as the CPU allows; `--watch-fps` only caps redraws. `--frame-skip N` makes each agent action cover more frames.
-- `--resume runs/.../final_model.zip` continues a run. Ctrl+C saves and exits.
+- Ctrl+C saves and exits.
+
+### Resume
+
+```bash
+python -m src.agents.train --resume runs/SuperMarioBros-Nes/<timestamp> --timesteps 500000   # 500k MORE steps
+python -m src.agents.train --resume runs/SuperMarioBros-Nes/<timestamp> --checkpoint 300000
+python -m src.agents.train --resume path/to/any_model.zip --config nes/SuperMarioBros-Nes
+```
+
+Resuming a run's latest model keeps going in the same run dir: step count, checkpoints and graphs continue
+(a resumed session logs to `monitor/resume-<time>/` and `logs/progress-resume-<time>.csv`). Resuming an older
+checkpoint branches into a new run dir (its `args.json` records `resumed_from`), so the original run stays intact.
+`--n-envs`, `--view`, `--reset-mode` and `--watch` can differ from the original session.
 
 Outputs go to `runs/<game>/<timestamp>/`: `config.json` (snapshot), `args.json`, `monitor/` (per-env episode CSVs),
 `logs/` (progress.csv + TensorBoard: `tensorboard --logdir runs`), `checkpoints/`, `final_model.zip`.
@@ -65,6 +80,20 @@ python -m src.agents.play --run runs/SuperMarioBros-Nes/<timestamp> --n-envs 4 -
 
 `--speed 1` is real time, `0` uncapped. In the window: `+`/`-` change speed, `0` uncapped, `SPACE` pause, `V` cycle views.
 `--view`, `--reset-mode` and `--record` work as in training (Watch videos are saved in the run's `videos/` folder as `watch_<time>_...`) (e.g. `--n-envs 9 --view spotlight --reset-mode sync`).
+`--checkpoint 300000` watches the checkpoint at (or just below) that step count, `--checkpoint final` the final
+model; the default is the most trained one. `--list` prints every saved model of the run.
+
+## Training graphs
+
+```bash
+python -m src.tools.graphs --run runs/SuperMarioBros-Nes/<timestamp>          # live window
+python -m src.tools.graphs --run runs/SuperMarioBros-Nes/<timestamp> --text   # summary in the terminal
+```
+
+Episode reward and episode length over timesteps (faint dots = single episodes, line = rolling average),
+refreshed every 2 s while the run trains, with resumed sessions marked. Hover for values. It reads the run's
+monitor CSVs and needs only tkinter, so it works in the exe too. Source installs also get TensorBoard logs
+(losses, entropy etc.): `tensorboard --logdir runs`.
 
 ## Manual mode
 
@@ -113,6 +142,8 @@ src/rewards/from_ram.py    reward/done from RAM rules
 src/rewards/curiosity.py   RND fallback (planned)
 src/agents/train.py        PPO training
 src/agents/play.py         run a trained agent
+src/runs.py                run dirs: saved models/checkpoints, episode history
+src/tools/graphs.py        live training graphs (tkinter)
 src/manual/manual_play.py  human control
 src/manual/viewer.py       tiled pygame viewer
 src/app.py                 launcher window + exe entry point
