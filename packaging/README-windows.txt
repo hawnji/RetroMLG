@@ -9,7 +9,7 @@ Double-click RetroMLG.exe. Pick a game, then Train, Watch agent, or Play yoursel
   (e.g. "Super Mario Bros. (World)" for SuperMarioBros-Nes).
 - Training output goes to runs\<game>\<time>\. "Stop all" stops training and saves the model.
 - Play yourself: F5 saves a state (states\<game>\save-01.state ...), F9 loads it back.
-  Pick a save under "Start from" to train or watch from that spot.
+  Pick a save under "Save state" to train or watch from that spot.
 - Play yourself with "RAM inspector" ticked (or F2) to find RAM addresses for a new game's
   reward config; F8 writes the ones you found into the config.
 - Best runs are saved as MP4 (or GIF) in runs\<game>\<time>\videos\ while training and

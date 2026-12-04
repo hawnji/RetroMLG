@@ -100,6 +100,10 @@ def test_train_and_play_from_state(free_cfg, states_dir, tmp_path):
     assert (run / "states" / "mid.state").exists()  # the run keeps its own copy
     (states_dir / GAME / "mid.state").unlink()  # still watchable without the original
     play.main(["--run", str(run), "--speed", "0", "--max-steps", "20"])
+    # Resuming the run keeps using its own copy of the state.
+    resumed = train.main(["--resume", str(run), "--timesteps", "64", "--n-envs", "1", "--n-steps", "64",
+                          "--runs-dir", str(tmp_path / "runs")])
+    assert resumed == run
 
 
 # --- RAM search -----------------------------------------------------------------------

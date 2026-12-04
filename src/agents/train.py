@@ -10,6 +10,12 @@ Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, check
 
 Watch window keys: SPACE pause training, H hide screens (full speed), V cycle grid/spotlight/solo,
 ESC close window (training continues).
+
+Resume (--timesteps = how many MORE steps to train):
+    python -m src.agents.train --resume runs/SuperMarioBros-Nes/20261204-120000 --timesteps 500000
+    python -m src.agents.train --resume runs/.../checkpoints/ppo_300000_steps.zip
+Resuming a run's latest model keeps writing into that run (graphs and checkpoints continue).
+Resuming an older checkpoint starts a new run branched from it, so the original stays intact.
 --reset-mode sync: finished instances wait (greyed out) until all have finished, then all restart.
 Their idle steps are left out of PPO updates, so training data stays clean.
 --record mp4|gif|both|off: every new best episode is saved to videos/ (newest --record-keep kept).
@@ -25,9 +31,10 @@ from pathlib import Path
 import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
-from stable_baselines3.common.logger import configure
+from stable_baselines3.common.logger import CSVOutputFormat, Logger, make_output_format
 
 from src.config import RUNS_DIR, game_slug, load_config
+from src.runs import latest_model, model_steps, pick_model, run_of
 from src.manual.viewer import VIEWS
 from src.agents.masked_buffer import FrozenMaskCallback, MaskedRolloutBuffer
 from src.env.states import as_list
@@ -132,7 +139,9 @@ def _keep_states(cfg: dict, run_dir: Path) -> None:
     kept = []
     for n in names:
         src = find_state(cfg["game"], n)  # fails early with the list of available states
-        if src.parent == game_dir(cfg["game"]) or Path(n).suffix == ".state":
+        if src.resolve().is_relative_to(run_dir.resolve()):  # resumed run: already the run's own copy
+            kept.append(n)
+        elif src.parent == game_dir(cfg["game"]) or Path(n).suffix == ".state":
             dst = run_dir / "states" / src.name
             dst.parent.mkdir(exist_ok=True)
             shutil.copyfile(src, dst)
@@ -143,9 +152,23 @@ def _keep_states(cfg: dict, run_dir: Path) -> None:
     print(f"start state(s): {', '.join(names)}")
 
 
+def make_logger(log_dir: Path, resume_stamp: str | None) -> Logger:
+    """stdout + CSV, plus TensorBoard when installed (not in the exe). A resumed session writes its own
+    progress-resume-<stamp>.csv; TensorBoard just adds an event file and its curves continue."""
+    outs = [make_output_format("stdout", str(log_dir))]
+    csv_name = f"progress-resume-{resume_stamp}.csv" if resume_stamp else "progress.csv"
+    outs.append(CSVOutputFormat(str(log_dir / csv_name)))
+    try:
+        import tensorboard  # noqa: F401
+        outs.append(make_output_format("tensorboard", str(log_dir)))
+    except ImportError:
+        pass
+    return Logger(str(log_dir), outs)
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", required=True, help="path or name, e.g. nes/SuperMarioBros-Nes")
+    p.add_argument("--config", help="path or name, e.g. nes/SuperMarioBros-Nes (with --resume RUN: the run's config)")
     p.add_argument("--timesteps", type=int, default=1_000_000)
     p.add_argument("--n-envs", type=int, default=8, help=f"parallel emulators, 1..{MAX_ENVS}")
     p.add_argument("--frame-skip", type=int, default=None,
@@ -165,7 +188,10 @@ def parse_args(argv=None):
     p.add_argument("--watch-fps", type=float, default=30, help="window redraws per second while watching")
     p.add_argument("--n-steps", type=int, default=None, help="PPO rollout length per env (overrides config)")
     p.add_argument("--checkpoint-every", type=int, default=100_000, help="timesteps between checkpoints")
-    p.add_argument("--resume", default=None, help="model .zip to continue training from")
+    p.add_argument("--resume", default=None,
+                   help="run dir (continues its latest model) or model .zip (e.g. a checkpoint) to train further")
+    p.add_argument("--checkpoint", default=None,
+                   help="with --resume RUN: which model, 'latest' (default), 'final' or a step count")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="auto")
     p.add_argument("--runs-dir", default=str(RUNS_DIR))
@@ -173,43 +199,69 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
+def resolve_resume(a) -> tuple[Path | None, Path | None, bool]:
+    """-> (model to load, run dir it belongs to, continue in that run dir?)."""
+    if not a.resume:
+        return None, None, False
+    src = Path(a.resume)
+    if src.is_dir():
+        model, run = pick_model(src, a.checkpoint), src
+    elif src.exists():
+        model, run = src, run_of(src)
+    else:
+        raise FileNotFoundError(f"--resume: {src} not found")
+    # Only the run's newest model continues in place; an older one branches into a new run so
+    # later checkpoints and graphs of the original are not overwritten.
+    same = run is not None and model.resolve() == latest_model(run).resolve()
+    return model, run, same
+
+
 def main(argv=None) -> Path:
     a = parse_args(argv)
-    cfg = load_config(a.config)
+    model_path, src_run, in_place = resolve_resume(a)
+    if not a.config and not src_run:
+        raise SystemExit("--config is required (unless --resume points into a run dir)")
+    cfg = load_config(a.config or (src_run / "config.json"))
     if a.frame_skip:
         cfg["frame_skip"] = a.frame_skip
     if a.state:
         cfg["state"] = as_list(a.state)
     slug = game_slug(cfg)
-    run_dir = Path(a.runs_dir) / slug / datetime.now().strftime("%Y%m%d-%H%M%S")
-    for sub in ("monitor", "logs", "checkpoints"):
-        (run_dir / sub).mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    if in_place:
+        run_dir, monitor_dir, log_dir = src_run, src_run / "monitor" / f"resume-{stamp}", src_run / "logs"
+        (run_dir / f"args-resume-{stamp}.json").write_text(json.dumps(vars(a), indent=2))
+    else:
+        run_dir = Path(a.runs_dir) / slug / stamp
+        monitor_dir, log_dir = run_dir / "monitor", run_dir / "logs"
+        meta = {**vars(a), "resumed_from": str(model_path)} if model_path else vars(a)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "args.json").write_text(json.dumps(meta, indent=2))
+    for d in (monitor_dir, log_dir, run_dir / "checkpoints"):
+        d.mkdir(parents=True, exist_ok=True)
     _keep_states(cfg, run_dir)
-    (run_dir / "config.json").write_text(json.dumps({k: v for k, v in cfg.items() if k != "_path"}, indent=2))
-    (run_dir / "args.json").write_text(json.dumps(vars(a), indent=2))
+    if not (run_dir / "config.json").exists():
+        (run_dir / "config.json").write_text(json.dumps({k: v for k, v in cfg.items() if k != "_path"}, indent=2))
     print(f"run dir: {run_dir}")
+    if model_path:
+        print(f"resuming from {model_path} ({model_steps(model_path) or 0:,} steps)"
+              + ("" if in_place else ", as a new run"))
 
     formats = record_formats(a.record)
-    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"), reset_mode=a.reset_mode,
+    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(monitor_dir), reset_mode=a.reset_mode,
                        record=bool(formats))
     recorder = BestRecorder(env, run_dir / "videos", formats, fps=60 / cfg["frame_skip"], keep=a.record_keep)
     hp = {**PPO_DEFAULTS, **cfg.get("train", {})}
     if a.n_steps:
         hp["n_steps"] = a.n_steps
     hp["batch_size"] = min(hp["batch_size"], hp["n_steps"] * a.n_envs)
-    if a.resume:
-        model = PPO.load(a.resume, env=env, device=a.device, rollout_buffer_class=MaskedRolloutBuffer)
+    if model_path:
+        model = PPO.load(model_path, env=env, device=a.device, rollout_buffer_class=MaskedRolloutBuffer)
     else:
         model = PPO("CnnPolicy", env, seed=a.seed, device=a.device, verbose=0,
                     rollout_buffer_class=MaskedRolloutBuffer, **hp)
 
-    fmts = ["stdout", "csv"]
-    try:
-        import tensorboard  # noqa: F401
-        fmts.append("tensorboard")
-    except ImportError:
-        pass
-    model.set_logger(configure(str(run_dir / "logs"), fmts))
+    model.set_logger(make_logger(log_dir, stamp if in_place else None))
 
     callbacks = [CheckpointCallback(max(1, a.checkpoint_every // a.n_envs), str(run_dir / "checkpoints"), "ppo")]
     if a.reset_mode == "sync":
@@ -221,7 +273,7 @@ def main(argv=None) -> Path:
     if a.watch:
         callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}", a.view))
     try:
-        model.learn(a.timesteps, callback=CallbackList(callbacks), reset_num_timesteps=not a.resume)
+        model.learn(a.timesteps, callback=CallbackList(callbacks), reset_num_timesteps=model_path is None)
     except KeyboardInterrupt:
         print("interrupted, saving model")
     finally:
