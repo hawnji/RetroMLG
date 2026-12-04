@@ -179,6 +179,18 @@ def test_inspector_keys_find_and_export(tmp_path):
     assert load_config(cfg_path)["ram"]["vars"]["bombs"] == {"address": "0x0042", "type": "u1"}
 
 
+def test_inspector_export_starts_config_for_unconfigured_game(tmp_path, monkeypatch):
+    import src.config as config
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    cfg = load_config(f"retro:{GAME}")
+    ins = RamInspector(cfg, visible=True)
+    ins.watch = [{"name": "lives", "addr": 0x25A, "type": ">u2"}]
+    ins.export()
+    made = load_config(tmp_path / "genesis" / "Airstriker-Genesis.json")
+    assert made["game"] == GAME and made["ram"]["vars"]["lives"]["address"] == "0x025A"
+    assert made["done"]["use_backend"] is True
+
+
 def test_manual_mode_with_inspector_and_state(states_dir):
     manual_play.main(["--config", FREE_GAME, "--speed", "0", "--frames", "60", "--inspect", "--state", "Level1"])
 

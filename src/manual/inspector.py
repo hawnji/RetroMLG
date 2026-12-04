@@ -20,7 +20,8 @@ import time
 import numpy as np
 import pygame
 
-from src.tools.ram_search import FILTERS, RamSearch, export_vars, read_values, size_types, var_spec
+from src.tools.ram_search import (FILTERS, RamSearch, dumps_compact, export_vars, read_values, size_types,
+                                  var_spec)
 
 FILTER_KEYS = {pygame.K_1: "same", pygame.K_2: "changed", pygame.K_3: "up", pygame.K_4: "down",
                pygame.K_5: "up1", pygame.K_6: "down1"}
@@ -131,9 +132,14 @@ class RamInspector:
             self.say("watch list is empty (F7 adds the selected candidate)")
             return
         path = self.cfg.get("_path")
-        if not path:
-            self.say("no config file to export to")
-            return
+        if not path:  # retro:<Game> with no config yet: start configs/<console>/<Game>.json
+            from src.config import CONFIG_DIR
+            path = CONFIG_DIR / self.cfg["console"] / f"{self.cfg['_slug']}.json"
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(dumps_compact({"game": self.cfg["game"], "console": self.cfg["console"],
+                                               "done": {"use_backend": True}, "ram": {"vars": {}}}) + "\n")
+            self.cfg["_path"] = str(path)
         new = {w["name"]: var_spec(w["addr"], w["type"]) for w in self.watch}
         export_vars(path, new)
         self.cfg["ram"]["vars"].update(new)

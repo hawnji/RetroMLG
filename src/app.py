@@ -41,8 +41,35 @@ def child_cmd(cmd: str, *args: str) -> list[str]:
 
 
 def list_configs() -> list[str]:
-    from src.config import CONFIG_DIR
-    return sorted(p.relative_to(CONFIG_DIR).with_suffix("").as_posix() for p in CONFIG_DIR.glob("*/*.json"))
+    """Tuned games (configs/), then installed Stable-Retro games without a config as retro:<GameId>."""
+    import json
+
+    from src.config import AUTO_PREFIX, CONFIG_DIR
+    paths = sorted(CONFIG_DIR.glob("*/*.json"))
+    tuned = []
+    for p in paths:
+        try:
+            tuned.append(json.loads(p.read_text()).get("game"))
+        except (OSError, ValueError):
+            pass
+    return [p.relative_to(CONFIG_DIR).with_suffix("").as_posix() for p in paths] + \
+        [AUTO_PREFIX + g for g in installed_games() if g not in tuned]
+
+
+def installed_games() -> list[str]:
+    try:
+        from src.env.retro_backend import _retro
+        retro = _retro()
+    except Exception:  # noqa: BLE001 - launcher must still open
+        return []
+    out = []
+    for g in retro.data.list_games():
+        try:
+            retro.data.get_romfile_path(g)
+            out.append(g)
+        except FileNotFoundError:
+            pass
+    return out
 
 
 def list_runs() -> list[str]:
@@ -87,6 +114,12 @@ def config_game(cfg_name_or_path) -> str | None:
         return None
 
 
+CURIOSITY_CHOICES = {
+    "auto": "Auto: only for games without a reward config (retro:...)",
+    "off": "Off: game reward only",
+    "mix": "Mix: game reward + exploring new screens",
+    "only": "Only: exploring new screens, ignore game reward",
+}
 RECORD_CHOICES = {
     "mp4": "MP4 video of each new best run",
     "gif": "GIF of each new best run",
@@ -147,18 +180,20 @@ class Launcher:
         self.reset_mode = tk.StringVar(value="continuous")
         self._row(t, 3, "View", self._choice(t, self.view, VIEW_CHOICES))
         self._row(t, 4, "Restart", self._choice(t, self.reset_mode, RESET_CHOICES))
+        self.curiosity = tk.StringVar(value="auto")
+        self._row(t, 5, "Curiosity", self._choice(t, self.curiosity, CURIOSITY_CHOICES))
         self.record = tk.StringVar(value="mp4")
-        self._row(t, 5, "Record best runs", self._choice(t, self.record, RECORD_CHOICES))
+        self._row(t, 6, "Record best runs", self._choice(t, self.record, RECORD_CHOICES))
         self.resume_run = tk.StringVar(value=NEW_RUN)
         self.resume_box = ttk.Combobox(t, textvariable=self.resume_run, state="readonly", width=44)
         self.resume_box.bind("<<ComboboxSelected>>", lambda _e: self._fill_ckpts(self.resume_run, self.resume_ckpt))
-        self._row(t, 6, "Start from", self.resume_box)
+        self._row(t, 7, "Start from", self.resume_box)
         self.resume_ckpt = self._ckpt_box(t)
-        self._row(t, 7, "Checkpoint", self.resume_ckpt)
+        self._row(t, 8, "Checkpoint", self.resume_ckpt)
         self.live_graphs = tk.BooleanVar(value=True)
         ttk.Checkbutton(t, text="Open live graphs (reward over time)", variable=self.live_graphs).grid(
-            row=8, column=0, columnspan=2, sticky="w", pady=2)
-        ttk.Button(t, text="Start training", command=self.train).grid(row=9, column=0, sticky="w", pady=6)
+            row=9, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Button(t, text="Start training", command=self.train).grid(row=10, column=0, sticky="w", pady=6)
 
         # Watch
         w = ttk.Frame(tabs, padding=8)
@@ -317,7 +352,7 @@ class Launcher:
         args = ["train", "--config", self.game.get(), "--n-envs", self.n_envs.get(),
                 "--timesteps", self.timesteps.get().replace(",", "").replace("_", ""), "--stop-file", stop,
                 "--view", self.view.get(), "--reset-mode", self.reset_mode.get(), "--record", self.record.get(),
-                *self._state_args(self.state)]
+                "--curiosity", self.curiosity.get(), *self._state_args(self.state)]
         if self.watch.get():
             args.append("--watch")
         name = f"train {self.game.get()}"

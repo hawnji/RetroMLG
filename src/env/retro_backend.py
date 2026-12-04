@@ -45,12 +45,14 @@ class RetroBackend(Backend):
         self.start_states = [read_state(find_state(game, n)) for n in as_list(state)]
         self._frame: np.ndarray | None = None
         self._info: dict = {}
+        self._done = False
 
     def reset(self, rng: np.random.Generator | None = None) -> None:
         if self.start_states:
             i = (rng or np.random.default_rng()).integers(len(self.start_states))
             self.env.initial_state = self.start_states[i]
         self._frame, self._info = self.env.reset()
+        self._done = False
 
     def save_state(self) -> bytes:
         return self.env.em.get_state()
@@ -63,9 +65,14 @@ class RetroBackend(Backend):
         e.data.reset()
         e.data.update_ram()
         self._frame, self._info = e.get_screen(), dict(e.data.lookup_all())
+        self._done = False
 
     def step(self, buttons: np.ndarray) -> None:
-        self._frame, _r, _term, _trunc, self._info = self.env.step(buttons)
+        self._frame, _r, term, trunc, self._info = self.env.step(buttons)
+        self._done = bool(term or trunc)
+
+    def done(self) -> bool:
+        return self._done
 
     def frame(self) -> np.ndarray:
         return self._frame

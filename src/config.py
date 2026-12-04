@@ -22,8 +22,9 @@ DEFAULTS: dict[str, Any] = {
     "obs": {"grayscale": True, "size": [84, 84], "frame_stack": 4},
     "actions": None,  # None -> every single button + no-op
     "ram": {"byteswap16": False, "vars": {}, "derived": {}},
-    "reward": {"rules": [], "step_penalty": 0.0},
-    "done": {"any": []},
+    "reward": {"rules": [], "step_penalty": 0.0, "curiosity": "auto"},  # see src/rewards/curiosity.py
+    # use_backend: also end the episode when the emulator's own scenario says so (Stable-Retro done.json)
+    "done": {"any": [], "use_backend": False},
     "train": {},
 }
 
@@ -53,7 +54,30 @@ def resolve_path(path_or_name: str | Path) -> Path:
     raise ConfigError(f"config not found: {path_or_name}")
 
 
+AUTO_PREFIX = "retro:"
+# Stable-Retro game id suffix -> our configs/<console> folder
+CONSOLES = {"Nes": "nes", "Snes": "snes", "Genesis": "genesis", "GameBoy": "gameboy", "GbColor": "gameboy",
+            "GbAdvance": "gba"}
+
+
+def console_of(game: str) -> str:
+    suffix = game.rsplit("-v", 1)[0].rsplit("-", 1)[-1]
+    return CONSOLES.get(suffix, suffix.lower())
+
+
+def auto_config(game: str) -> dict:
+    """Config for a game with no configs/ file: no RAM rules (so curiosity drives training), and the
+    episode ends when Stable-Retro's bundled scenario says game over."""
+    cfg = _merge(DEFAULTS, {"game": game, "console": console_of(game), "done": {"use_backend": True}})
+    cfg["_slug"] = game.rsplit("-v", 1)[0]
+    validate(cfg)
+    return cfg
+
+
 def load_config(path_or_name: str | Path) -> dict:
+    """A config file/name, or `retro:<GameId>` for any installed Stable-Retro game without a config."""
+    if str(path_or_name).startswith(AUTO_PREFIX):
+        return auto_config(str(path_or_name)[len(AUTO_PREFIX):])
     path = resolve_path(path_or_name)
     with open(path) as f:
         raw = json.load(f)

@@ -18,6 +18,10 @@ Resuming a run's latest model keeps writing into that run (graphs and checkpoint
 Resuming an older checkpoint starts a new run branched from it, so the original stays intact.
 --reset-mode sync: finished instances wait (greyed out) until all have finished, then all restart.
 Their idle steps are left out of PPO updates, so training data stays clean.
+
+Games without a reward config train on curiosity (RND novelty bonus), see src/rewards/curiosity.py:
+    python -m src.agents.train --config retro:Airstriker-Genesis-v0          # any installed game, no config
+    python -m src.agents.train --config nes/SuperMarioBros-Nes --curiosity mix  # config reward + novelty
 --record mp4|gif|both|off: every new best episode is saved to videos/ (newest --record-keep kept).
 """
 from __future__ import annotations
@@ -42,6 +46,7 @@ from src.env.recorder import BestRecorder
 from src.env.sync import RESET_MODES
 from src.tools.video import RECORD_CHOICES, record_formats
 from src.env.vec import MAX_ENVS, make_vec_env
+from src.rewards.curiosity import CURIOSITY_MODES, VecRND, resolve_mode
 
 PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=4,
                     gamma=0.99, gae_lambda=0.95, clip_range=0.1, ent_coef=0.01, vf_coef=0.5)
@@ -98,6 +103,30 @@ class WatchCallback(BaseCallback):
         if self.viewer and not self.viewer.closed:
             self.viewer.close()
 
+
+class CuriosityCallback(BaseCallback):
+    """Logs rnd/* to progress.csv every rollout and saves the RND state next to each checkpoint."""
+
+    def __init__(self, rnd: VecRND, save_path: Path):
+        super().__init__()
+        self.rnd, self.save_path = rnd, save_path
+
+    def _on_step(self) -> bool:
+        return True
+
+    def _on_rollout_end(self) -> None:
+        for k, v in self.rnd.pop_stats().items():
+            self.logger.record(f"rnd/{k}", v)
+        self.rnd.save(self.save_path)
+
+
+def rnd_state_for(model_path: str | Path) -> Path | None:
+    """rnd.pt saved by a run, found from one of its model files (final_model.zip or checkpoints/*.zip)."""
+    p = Path(model_path).resolve()
+    for d in (p.parent, p.parent.parent):
+        if (d / "rnd.pt").exists():
+            return d / "rnd.pt"
+    return None
 
 class RecordBestCallback(BaseCallback):
     """Saves a video of each new best episode (see src/env/recorder.py)."""
@@ -182,6 +211,10 @@ def parse_args(argv=None):
     p.add_argument("--state", default=None,
                    help="start every episode from this save state (overrides the config's 'state'); "
                         "comma-separate several to pick one at random per episode")
+    p.add_argument("--curiosity", choices=CURIOSITY_MODES, default=None,
+                   help="RND novelty bonus: auto (default: on only if the config has no reward rules), "
+                        "off, mix (config reward + novelty) or only (novelty only)")
+    p.add_argument("--curiosity-coef", type=float, default=1.0, help="weight of the novelty bonus")
     p.add_argument("--record", choices=RECORD_CHOICES, default="mp4",
                    help="save each new best episode as video in <run>/videos (off to disable)")
     p.add_argument("--record-keep", type=int, default=5, help="newest best-run videos to keep (0 = all)")
@@ -251,6 +284,17 @@ def main(argv=None) -> Path:
     env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(monitor_dir), reset_mode=a.reset_mode,
                        record=bool(formats))
     recorder = BestRecorder(env, run_dir / "videos", formats, fps=60 / cfg["frame_skip"], keep=a.record_keep)
+    curiosity = resolve_mode(cfg, a.curiosity)
+    rnd = None
+    if curiosity != "off":
+        rnd = env = VecRND(env, curiosity, a.curiosity_coef, frame_channels=1 if cfg["obs"]["grayscale"] else 3,
+                           device=a.device, seed=a.seed)
+        state = (src_run / "rnd.pt") if src_run and (src_run / "rnd.pt").exists() else \
+            (rnd_state_for(model_path) if model_path else None)
+        if state:
+            rnd.load(state)
+            print(f"curiosity state loaded from {state}")
+    print(f"curiosity: {curiosity}" + ("" if curiosity == "off" else f" (coef {a.curiosity_coef})"))
     hp = {**PPO_DEFAULTS, **cfg.get("train", {})}
     if a.n_steps:
         hp["n_steps"] = a.n_steps
@@ -266,6 +310,8 @@ def main(argv=None) -> Path:
     callbacks = [CheckpointCallback(max(1, a.checkpoint_every // a.n_envs), str(run_dir / "checkpoints"), "ppo")]
     if a.reset_mode == "sync":
         callbacks.append(FrozenMaskCallback())
+    if rnd is not None:
+        callbacks.append(CuriosityCallback(rnd, run_dir / "rnd.pt"))
     if formats:
         callbacks.append(RecordBestCallback(recorder))
     if a.stop_file:
@@ -278,6 +324,8 @@ def main(argv=None) -> Path:
         print("interrupted, saving model")
     finally:
         model.save(run_dir / "final_model")
+        if rnd is not None:
+            rnd.save(run_dir / "rnd.pt")
         recorder.finish()
         env.close()
     print(f"saved {run_dir / 'final_model.zip'}")
