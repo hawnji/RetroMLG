@@ -55,6 +55,26 @@ VIEW_CHOICES = {
     "spotlight": "Spotlight: best running instance large",
     "solo": "Solo: only the best running instance",
 }
+DEFAULT_STATE = "(game's normal start)"
+
+
+def state_choices(game: str) -> list[str]:
+    """Start-state dropdown values: the config default, then your F5 saves, then built-in states."""
+    from src.env.states import list_states
+    try:
+        return [DEFAULT_STATE, *list_states(game)]
+    except Exception:  # noqa: BLE001
+        return [DEFAULT_STATE]
+
+
+def config_game(cfg_name_or_path) -> str | None:
+    from src.config import load_config
+    try:
+        return load_config(cfg_name_or_path)["game"]
+    except Exception:  # noqa: BLE001
+        return None
+
+
 RESET_CHOICES = {
     "continuous": "Continuous: each restarts as soon as it fails",
     "sync": "Sync: all play until they fail, then restart together",
@@ -81,7 +101,16 @@ class Launcher:
         self.game = tk.StringVar()
         self.game_box = ttk.Combobox(top, textvariable=self.game, state="readonly", width=40)
         self.game_box.pack(side="left", padx=6)
+        self.game_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh_states())
         ttk.Button(top, text="Import ROMs...", command=self.import_roms).pack(side="right")
+
+        st = ttk.Frame(root)
+        st.pack(fill="x", padx=6)
+        ttk.Label(st, text="Start from").pack(side="left")
+        self.state = tk.StringVar(value=DEFAULT_STATE)
+        self.state_box = ttk.Combobox(st, textvariable=self.state, state="readonly", width=32)
+        self.state_box.pack(side="left", padx=6)
+        ttk.Label(st, text="(save states: F5 while playing yourself)").pack(side="left")
 
         tabs = ttk.Notebook(root)
         tabs.pack(fill="x", **pad)
@@ -117,15 +146,24 @@ class Launcher:
         self.play_reset = tk.StringVar(value="continuous")
         self._row(w, 3, "View", self._choice(w, self.play_view, VIEW_CHOICES))
         self._row(w, 4, "Restart", self._choice(w, self.play_reset, RESET_CHOICES))
-        ttk.Button(w, text="Watch", command=self.play).grid(row=5, column=0, sticky="w", pady=6)
+        self.play_state = tk.StringVar(value=DEFAULT_STATE)
+        self.play_state_box = ttk.Combobox(w, textvariable=self.play_state, state="readonly", width=32)
+        self._row(w, 5, "Start from", self.play_state_box)
+        self.run_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh_states())
+        ttk.Button(w, text="Watch", command=self.play).grid(row=6, column=0, sticky="w", pady=6)
 
         # Manual
         m = ttk.Frame(tabs, padding=8)
         tabs.add(m, text="Play yourself")
         ttk.Label(m, justify="left", text=(
             "Arrows = D-pad, Z = B, X = A, Enter = START, Right Shift = SELECT\n"
-            "R reset, SPACE pause, +/- speed, F1 RAM vars, ESC quit")).grid(row=0, column=0, sticky="w")
-        ttk.Button(m, text="Play", command=self.manual).grid(row=1, column=0, sticky="w", pady=6)
+            "R reset, SPACE pause, +/- speed, F1 RAM vars, ESC quit\n"
+            "F5 save state, F9 load last save, F2 RAM inspector")).grid(row=0, column=0, columnspan=2, sticky="w")
+        self.inspect = tk.BooleanVar(value=False)
+        ttk.Checkbutton(m, text="Open RAM inspector (find addresses for reward configs)",
+                        variable=self.inspect).grid(row=1, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Button(m, text="Play", command=self.manual).grid(row=2, column=0, sticky="w", pady=6)
+        ttk.Button(m, text="Open save states folder", command=self.open_states).grid(row=2, column=1, sticky="w")
 
         bar = ttk.Frame(root)
         bar.pack(fill="x", **pad)
@@ -165,6 +203,21 @@ class Launcher:
         self.run_box["values"] = runs
         if self.run.get() not in runs:
             self.run.set(runs[0] if runs else "")
+        self.refresh_states()
+
+    def refresh_states(self):
+        from src.config import RUNS_DIR
+        for box, var, game in ((self.state_box, self.state, config_game(self.game.get()) if self.game.get() else None),
+                               (self.play_state_box, self.play_state,
+                                config_game(RUNS_DIR / self.run.get() / "config.json") if self.run.get() else None)):
+            vals = state_choices(game) if game else [DEFAULT_STATE]
+            box["values"] = vals
+            if var.get() not in vals:
+                var.set(DEFAULT_STATE)
+
+    @staticmethod
+    def _state_args(var) -> list[str]:
+        return [] if var.get() in ("", DEFAULT_STATE) else ["--state", var.get()]
 
     def write(self, text: str):
         self.log.configure(state="normal")
@@ -200,7 +253,7 @@ class Launcher:
         stop.unlink(missing_ok=True)
         args = ["train", "--config", self.game.get(), "--n-envs", self.n_envs.get(),
                 "--timesteps", self.timesteps.get().replace(",", "").replace("_", ""), "--stop-file", stop,
-                "--view", self.view.get(), "--reset-mode", self.reset_mode.get()]
+                "--view", self.view.get(), "--reset-mode", self.reset_mode.get(), *self._state_args(self.state)]
         if self.watch.get():
             args.append("--watch")
         self.start(f"train {self.game.get()}", *args, stop_file=stop)
@@ -212,11 +265,20 @@ class Launcher:
             return
         self.start(f"watch {self.run.get()}", "play", "--run", RUNS_DIR / self.run.get(),
                    "--n-envs", self.play_envs.get(), "--speed", self.speed.get(),
-                   "--view", self.play_view.get(), "--reset-mode", self.play_reset.get())
+                   "--view", self.play_view.get(), "--reset-mode", self.play_reset.get(),
+                   *self._state_args(self.play_state))
 
     def manual(self):
         if self.game.get():
-            self.start(f"play {self.game.get()}", "manual", "--config", self.game.get())
+            extra = ["--inspect"] if self.inspect.get() else []
+            self.start(f"play {self.game.get()}", "manual", "--config", self.game.get(),
+                       *self._state_args(self.state), *extra)
+
+    def open_states(self):
+        from src.config import STATES_DIR
+        game = config_game(self.game.get()) if self.game.get() else None
+        STATES_DIR.mkdir(exist_ok=True)
+        self.open_folder(STATES_DIR / game if game else STATES_DIR)
 
     def import_roms(self):
         from tkinter import filedialog
