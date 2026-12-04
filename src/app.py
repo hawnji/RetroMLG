@@ -3,6 +3,7 @@
     RetroMLG.exe                       open the launcher window
     RetroMLG.exe train --config ...    same flags as python -m src.agents.train
     RetroMLG.exe play|manual|import|graphs ...
+    RetroMLG.exe video-test [dir]      check the bundled video encoder
 
 The window runs each task as a child process (the same exe with a sub-command), so the launcher
 stays responsive, several tasks can run at once, and each task's output streams into the log pane.
@@ -23,6 +24,7 @@ COMMANDS = {
     "manual": "src.manual.manual_play",
     "import": "src.tools.import_roms",
     "graphs": "src.tools.graphs",
+    "video-test": "src.tools.video",  # writes a test MP4 + GIF: checks the bundled encoder works
 }
 NEW_RUN = "New run"
 
@@ -64,6 +66,12 @@ VIEW_CHOICES = {
     "grid": "Grid: all instances the same size",
     "spotlight": "Spotlight: best running instance large",
     "solo": "Solo: only the best running instance",
+}
+RECORD_CHOICES = {
+    "mp4": "MP4 video of each new best run",
+    "gif": "GIF of each new best run",
+    "both": "MP4 + GIF of each new best run",
+    "off": "Off",
 }
 RESET_CHOICES = {
     "continuous": "Continuous: each restarts as soon as it fails",
@@ -110,16 +118,18 @@ class Launcher:
         self.reset_mode = tk.StringVar(value="continuous")
         self._row(t, 3, "View", self._choice(t, self.view, VIEW_CHOICES))
         self._row(t, 4, "Restart", self._choice(t, self.reset_mode, RESET_CHOICES))
+        self.record = tk.StringVar(value="mp4")
+        self._row(t, 5, "Record best runs", self._choice(t, self.record, RECORD_CHOICES))
         self.resume_run = tk.StringVar(value=NEW_RUN)
         self.resume_box = ttk.Combobox(t, textvariable=self.resume_run, state="readonly", width=44)
         self.resume_box.bind("<<ComboboxSelected>>", lambda _e: self._fill_ckpts(self.resume_run, self.resume_ckpt))
-        self._row(t, 5, "Start from", self.resume_box)
+        self._row(t, 6, "Start from", self.resume_box)
         self.resume_ckpt = self._ckpt_box(t)
-        self._row(t, 6, "Checkpoint", self.resume_ckpt)
+        self._row(t, 7, "Checkpoint", self.resume_ckpt)
         self.live_graphs = tk.BooleanVar(value=True)
         ttk.Checkbutton(t, text="Open live graphs (reward over time)", variable=self.live_graphs).grid(
-            row=7, column=0, columnspan=2, sticky="w", pady=2)
-        ttk.Button(t, text="Start training", command=self.train).grid(row=8, column=0, sticky="w", pady=6)
+            row=8, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Button(t, text="Start training", command=self.train).grid(row=9, column=0, sticky="w", pady=6)
 
         # Watch
         w = ttk.Frame(tabs, padding=8)
@@ -139,8 +149,10 @@ class Launcher:
         self.play_reset = tk.StringVar(value="continuous")
         self._row(w, 4, "View", self._choice(w, self.play_view, VIEW_CHOICES))
         self._row(w, 5, "Restart", self._choice(w, self.play_reset, RESET_CHOICES))
+        self.play_record = tk.StringVar(value="mp4")
+        self._row(w, 6, "Record best runs", self._choice(w, self.play_record, RECORD_CHOICES))
         wb = ttk.Frame(w)
-        wb.grid(row=6, column=0, columnspan=2, sticky="w", pady=6)
+        wb.grid(row=7, column=0, columnspan=2, sticky="w", pady=6)
         ttk.Button(wb, text="Watch", command=self.play).pack(side="left")
         ttk.Button(wb, text="Graphs", command=self.graphs).pack(side="left", padx=6)
 
@@ -251,7 +263,7 @@ class Launcher:
         stop.unlink(missing_ok=True)
         args = ["train", "--config", self.game.get(), "--n-envs", self.n_envs.get(),
                 "--timesteps", self.timesteps.get().replace(",", "").replace("_", ""), "--stop-file", stop,
-                "--view", self.view.get(), "--reset-mode", self.reset_mode.get()]
+                "--view", self.view.get(), "--reset-mode", self.reset_mode.get(), "--record", self.record.get()]
         if self.watch.get():
             args.append("--watch")
         name = f"train {self.game.get()}"
@@ -283,7 +295,8 @@ class Launcher:
         ckpt = self._ckpt_value(self.play_ckpt) or "latest"
         self.start(f"watch {self.run.get()} @ {ckpt}", "play", "--run", RUNS_DIR / self.run.get(),
                    "--checkpoint", ckpt, "--n-envs", self.play_envs.get(), "--speed", self.speed.get(),
-                   "--view", self.play_view.get(), "--reset-mode", self.play_reset.get())
+                   "--view", self.play_view.get(), "--reset-mode", self.play_reset.get(),
+                   "--record", self.play_record.get())
 
     def manual(self):
         if self.game.get():

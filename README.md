@@ -52,6 +52,7 @@ python -m src.agents.train --config genesis/Airstriker-Genesis --n-envs 4 --time
 - `--watch` shows every env tiled in one window. Keys: `SPACE` pause, `H` hide screens (full speed), `V` cycle views, `ESC` close the window (training keeps going).
 - `--view grid|spotlight|solo`: `spotlight` shows the best running instance (highest score this episode) large with the rest small beside it; `solo` shows only that one.
 - `--reset-mode continuous|sync`: `continuous` (default) restarts each instance as soon as it fails. `sync` lets every instance play until it fails (finished ones wait, greyed out), then restarts them all together. Waiting instances' idle steps are dropped from the PPO update (logged as `rollout/trained_fraction`), so sync mode doesn't pollute training, but it does spend some steps idle.
+- `--record mp4|gif|both|off` (default `mp4`): each time an episode beats the best return so far, it is saved as a video in `runs/<game>/<time>/videos/best_<step>_R<return>.mp4`, at real-time speed and 2x size. Only the newest 5 are kept (`--record-keep N`, 0 keeps all). Encoding runs in the background with the ffmpeg that ships in `imageio-ffmpeg`, so nothing else needs installing. GIFs are capped at 15 fps and get large for long episodes.
 - Training always runs as fast as the CPU allows; `--watch-fps` only caps redraws. `--frame-skip N` makes each agent action cover more frames.
 - Ctrl+C saves and exits.
 
@@ -78,7 +79,7 @@ python -m src.agents.play --run runs/SuperMarioBros-Nes/<timestamp> --n-envs 4 -
 ```
 
 `--speed 1` is real time, `0` uncapped. In the window: `+`/`-` change speed, `0` uncapped, `SPACE` pause, `V` cycle views.
-`--view` and `--reset-mode` work as in training (e.g. `--n-envs 9 --view spotlight --reset-mode sync`).
+`--view`, `--reset-mode` and `--record` work as in training (Watch videos are saved in the run's `videos/` folder as `watch_<time>_...`) (e.g. `--n-envs 9 --view spotlight --reset-mode sync`).
 `--checkpoint 300000` watches the checkpoint at (or just below) that step count, `--checkpoint final` the final
 model; the default is the most trained one. `--list` prints every saved model of the run.
 
