@@ -1,0 +1,29 @@
+{
+  "_comment": "Airstriker is a free homebrew ROM bundled with Stable-Retro, so this config works without importing anything. Used by the smoke tests.",
+  "game": "Airstriker-Genesis-v0",
+  "console": "genesis",
+  "backend": "retro",
+  "state": "Level1",
+  "frame_skip": 4,
+  "max_episode_steps": 2000,
+  "obs": {"grayscale": true, "size": [84, 84], "frame_stack": 4},
+  "actions": [[], ["B"], ["LEFT"], ["RIGHT"], ["LEFT", "B"], ["RIGHT", "B"]],
+  "ram": {
+    "byteswap16": true,
+    "vars": {
+      "score":    {"address": "0x024E", "type": ">u4"},
+      "lives":    {"address": "0x025A", "type": ">u2"},
+      "gameover": {"address": "0x0266", "type": ">u2"}
+    }
+  },
+  "reward": {
+    "rules": [
+      {"var": "score", "op": "delta", "scale": 0.05},
+      {"var": "lives", "op": "decrease", "reward": -5}
+    ]
+  },
+  "done": {
+    "any": [{"var": "lives", "op": "eq", "value": 0}]
+  },
+  "train": {"n_steps": 512, "batch_size": 256, "learning_rate": 2.5e-4, "ent_coef": 0.01, "clip_range": 0.1, "n_epochs": 4}
+}

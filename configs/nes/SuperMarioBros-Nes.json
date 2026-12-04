@@ -1,0 +1,43 @@
+{
+  "game": "SuperMarioBros-Nes-v0",
+  "console": "nes",
+  "backend": "retro",
+  "state": "Level1-1",
+  "frame_skip": 4,
+  "max_episode_steps": 2500,
+  "obs": {"grayscale": true, "size": [84, 84], "frame_stack": 4},
+  "actions": [
+    [], ["RIGHT"], ["RIGHT", "A"], ["RIGHT", "B"], ["RIGHT", "A", "B"],
+    ["A"], ["LEFT"], ["LEFT", "A"], ["DOWN"]
+  ],
+  "ram": {
+    "byteswap16": false,
+    "vars": {
+      "player_state": {"address": "0x000E", "type": "u1"},
+      "x_page":       {"address": "0x006D", "type": "u1"},
+      "x_screen":     {"address": "0x0086", "type": "u1"},
+      "lives":        {"address": "0x075A", "type": "i1"},
+      "coins":        {"address": "0x075E", "type": "u1"},
+      "score":        {"address": "0x07DD", "type": "d6"},
+      "time":         {"address": "0x07F8", "type": "d3"}
+    },
+    "derived": {
+      "x_pos": {"x_page": 256, "x_screen": 1}
+    }
+  },
+  "reward": {
+    "step_penalty": 0.01,
+    "rules": [
+      {"var": "x_pos", "op": "delta", "scale": 0.1, "clip": [-0.5, 0.5]},
+      {"var": "score", "op": "delta", "scale": 0.01, "clip": [0, 5]},
+      {"var": "player_state", "op": "in", "values": [6, 11], "reward": -15}
+    ]
+  },
+  "done": {
+    "any": [
+      {"var": "player_state", "op": "in", "values": [6, 11]},
+      {"var": "lives", "op": "decrease"}
+    ]
+  },
+  "train": {"n_steps": 512, "batch_size": 256, "learning_rate": 2.5e-4, "ent_coef": 0.01, "clip_range": 0.1, "n_epochs": 4}
+}
