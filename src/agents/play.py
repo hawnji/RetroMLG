@@ -38,7 +38,7 @@ def find_model(run: Path, which: str | None = None) -> Path:
     return pick_model(run, which)
 
 
-def main(argv=None) -> list[float]:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run", help="run dir (uses its config.json and final/latest model)")
     p.add_argument("--model", help="model .zip (overrides --run's model)")
@@ -62,7 +62,11 @@ def main(argv=None) -> list[float]:
     p.add_argument("--record-keep", type=int, default=5, help="newest best-run videos to keep (0 = all)")
     p.add_argument("--stochastic", action="store_true", help="sample actions instead of argmax")
     p.add_argument("--max-steps", type=int, default=0, help="stop after N steps (for tests)")
-    a = p.parse_args(argv)
+    return p
+
+
+def main(argv=None) -> list[float]:
+    a = build_parser().parse_args(argv)
 
     run = Path(a.run) if a.run else None
     if a.list:

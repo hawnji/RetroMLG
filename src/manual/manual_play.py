@@ -43,7 +43,7 @@ def pad_from_keys(pressed, buttons: list[str]) -> np.ndarray:
     return pad
 
 
-def main(argv=None) -> float:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", required=True)
     p.add_argument("--speed", type=float, default=1.0, help="1 = real time (60 fps), 0 = uncapped")
@@ -52,7 +52,11 @@ def main(argv=None) -> float:
     p.add_argument("--state", default=None,
                    help="start from this save state (name in states/<game>/, built-in name, or .state path)")
     p.add_argument("--inspect", action="store_true", help="open the RAM inspector panel (F2 toggles)")
-    a = p.parse_args(argv)
+    return p
+
+
+def main(argv=None) -> float:
+    a = build_parser().parse_args(argv)
 
     cfg = load_config(a.config)
     if a.state:

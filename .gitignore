@@ -8,3 +8,6 @@ roms/*
 !roms/.gitkeep
 states/*
 !states/.gitkeep
+launcher_settings.json
+launcher_settings.tmp
+configs/**/*.bak
