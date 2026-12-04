@@ -12,6 +12,19 @@ pip install -r requirements.txt
 pytest -q          # runs fully without any ROM (uses Airstriker, a free ROM bundled with Stable-Retro)
 ```
 
+## Windows app (no Python needed)
+
+Download `RetroMLG-windows.zip` from the latest **windows-exe** workflow run (Actions tab → run → Artifacts),
+or from a GitHub Release, unzip it anywhere, and double-click `RetroMLG.exe`. The launcher has Train /
+Watch agent / Play yourself tabs, an Import ROMs button and a Stop button (training saves its model first).
+`configs/`, `roms/` and `runs/` sit next to the exe. The same commands work from a terminal:
+`RetroMLG.exe train --config nes/SuperMarioBros-Nes --n-envs 8 --watch` (also `play`, `manual`, `import`).
+From source, `python -m src.app` opens the same launcher.
+
+Stable-Retro has no Windows wheels, so CI cross-compiles one with MinGW
+(`packaging/build_stable_retro_wheel.sh`), then `packaging/build_windows.ps1` runs PyInstaller with CPU-only
+PyTorch. Push a `v*` tag to attach the zip to a release.
+
 ## ROMs
 
 ROMs aren't included. Put your own legally-owned ROM files in `roms/` and import them:
@@ -98,6 +111,8 @@ src/agents/train.py        PPO training
 src/agents/play.py         run a trained agent
 src/manual/manual_play.py  human control
 src/manual/viewer.py       tiled pygame viewer
+src/app.py                 launcher window + exe entry point
+packaging/                 Windows exe build (PyInstaller)
 configs/<console>/         per-game configs
 ```
 

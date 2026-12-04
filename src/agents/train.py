@@ -70,6 +70,20 @@ class WatchCallback(BaseCallback):
             self.viewer.close()
 
 
+class StopFileCallback(BaseCallback):
+    """Stop cleanly (model still saved) once `path` exists. The launcher uses it as a Stop button."""
+
+    def __init__(self, path: str):
+        super().__init__()
+        self.path = Path(path)
+
+    def _on_step(self) -> bool:
+        if self.n_calls % 64 or not self.path.exists():
+            return True
+        print("stop requested, saving model")
+        return False
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", required=True, help="path or name, e.g. nes/SuperMarioBros-Nes")
@@ -85,6 +99,7 @@ def parse_args(argv=None):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="auto")
     p.add_argument("--runs-dir", default=str(RUNS_DIR))
+    p.add_argument("--stop-file", default=None, help="training stops and saves when this file appears")
     return p.parse_args(argv)
 
 
@@ -120,6 +135,8 @@ def main(argv=None) -> Path:
     model.set_logger(configure(str(run_dir / "logs"), fmts))
 
     callbacks = [CheckpointCallback(max(1, a.checkpoint_every // a.n_envs), str(run_dir / "checkpoints"), "ppo")]
+    if a.stop_file:
+        callbacks.append(StopFileCallback(a.stop_file))
     if a.watch:
         callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}"))
     try:
