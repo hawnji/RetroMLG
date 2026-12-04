@@ -58,7 +58,7 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1
       - name: Tests on Windows (source)
         run: python -m pytest -q
-      - name: Smoke-test the exe (train 2 envs, then watch the result)
+      - name: Smoke-test the exe (train 2 envs, watch, resume, graphs)
         timeout-minutes: 15
         shell: pwsh
         env:
@@ -76,6 +76,12 @@ jobs:
           if (-not (Test-Path "$($run.FullName)\final_model.zip")) { throw "no model saved" }
           & $exe play --run $run.FullName --max-steps 50 --speed 0 | Out-Host
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "play exited $LASTEXITCODE" }
+          & $exe play --run $run.FullName --checkpoint final --max-steps 20 --speed 0 | Out-Host
+          if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "play --checkpoint exited $LASTEXITCODE" }
+          & $exe train --resume $run.FullName --n-envs 2 --timesteps 512 --n-steps 256 | Out-Host
+          if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "resume exited $LASTEXITCODE" }
+          & $exe graphs --run $run.FullName --text | Out-Host
+          if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "graphs exited $LASTEXITCODE" }
           Remove-Item -Recurse -Force dist\RetroMLG\runs\*, dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue
           Compress-Archive -Force -Path dist\RetroMLG -DestinationPath dist\RetroMLG-windows.zip
       - uses: actions/upload-artifact@v4

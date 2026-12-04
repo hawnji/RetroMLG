@@ -4,6 +4,8 @@
     python -m src.agents.play --model path/to/model.zip --config nes/SuperMarioBros-Nes --speed 4
 
     python -m src.agents.play --run ... --n-envs 9 --view spotlight --reset-mode sync
+    python -m src.agents.play --run ... --checkpoint 300000      # watch an earlier checkpoint
+    python -m src.agents.play --run ... --list                   # list the run's saved models
 
 Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo, ESC quit.
 """
@@ -18,25 +20,24 @@ from stable_baselines3 import PPO
 
 from src.config import load_config
 from src.env.sync import RESET_MODES
+from src.runs import list_models, model_steps, pick_model, run_of
 from src.env.vec import MAX_ENVS, make_vec_env
 from src.manual.viewer import VIEWS, GridViewer, pick_best
 
 SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16]
 
 
-def find_model(run: Path) -> Path:
-    if (run / "final_model.zip").exists():
-        return run / "final_model.zip"
-    ckpts = sorted((run / "checkpoints").glob("*.zip"), key=lambda p: p.stat().st_mtime)
-    if not ckpts:
-        raise FileNotFoundError(f"no model in {run}")
-    return ckpts[-1]
+def find_model(run: Path, which: str | None = None) -> Path:
+    return pick_model(run, which)
 
 
 def main(argv=None) -> list[float]:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run", help="run dir (uses its config.json and final/latest model)")
     p.add_argument("--model", help="model .zip (overrides --run's model)")
+    p.add_argument("--checkpoint", default=None,
+                   help="with --run: 'latest' (default, most trained), 'final' or a step count")
+    p.add_argument("--list", action="store_true", help="list the run's saved models and exit")
     p.add_argument("--config", help="config (defaults to the run's config.json)")
     p.add_argument("--n-envs", type=int, default=1, help=f"1..{MAX_ENVS}")
     p.add_argument("--episodes", type=int, default=0, help="stop after N finished episodes (0 = forever)")
@@ -51,11 +52,21 @@ def main(argv=None) -> list[float]:
     a = p.parse_args(argv)
 
     run = Path(a.run) if a.run else None
-    cfg = load_config(a.config or (run / "config.json"))
-    model = PPO.load(a.model or find_model(run), device="cpu")
+    if a.list:
+        for m in list_models(run):
+            print(f"{m.label:32} {m.path}")
+        return []
+    path = Path(a.model) if a.model else find_model(run, a.checkpoint)
+    cfg_run = run or run_of(path)
+    if not a.config and not cfg_run:
+        raise SystemExit("--config is required when --model is not inside a run dir")
+    cfg = load_config(a.config or cfg_run / "config.json")
+    print(f"model: {path} ({model_steps(path) or 0:,} steps)")
+    model = PPO.load(path, device="cpu")
     env = make_vec_env(cfg, a.n_envs, reset_mode=a.reset_mode)
     obs = env.reset()
-    viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, "RetroMLG play", view=a.view)
+    title = f"RetroMLG play ({model_steps(path) or 0:,} steps)"
+    viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, title, view=a.view)
     speed, finished, ret, steps = a.speed, [], np.zeros(a.n_envs), 0
     last = [0.0] * a.n_envs
     held, focus, rounds = np.zeros(a.n_envs, dtype=bool), 0, 0

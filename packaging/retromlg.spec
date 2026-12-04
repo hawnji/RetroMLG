@@ -11,7 +11,7 @@ sys.path.insert(0, ROOT)  # so collect_submodules("src") can import our package
 
 datas, binaries = [], []
 hidden = collect_submodules("src") + ["src.agents.train", "src.agents.play", "src.manual.manual_play",
-                                      "src.tools.import_roms"]
+                                      "src.tools.import_roms", "src.tools.graphs"]
 # stable-retro's C extension (pybind11) imports numpy.core.multiarray by name: numpy 2 keeps it as a shim
 # module that PyInstaller's static analysis cannot see.
 hidden += collect_submodules("numpy.core")
