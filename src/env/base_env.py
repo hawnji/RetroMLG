@@ -20,7 +20,8 @@ class Backend(ABC):
     buttons: list[str]
 
     @abstractmethod
-    def reset(self) -> None: ...
+    def reset(self, rng: np.random.Generator | None = None) -> None:
+        """Back to the start state (rng picks one when several start states are configured)."""
 
     @abstractmethod
     def step(self, buttons: np.ndarray) -> None:
@@ -35,6 +36,12 @@ class Backend(ABC):
 
     def info(self) -> dict:
         return {}
+
+    def save_state(self) -> bytes:
+        raise NotImplementedError(f"{type(self).__name__} can't save states yet")
+
+    def load_state(self, data: bytes) -> None:
+        raise NotImplementedError(f"{type(self).__name__} can't load states yet")
 
     def done(self) -> bool:
         """The emulator's own game-over signal, if it has one (used when config done.use_backend)."""
@@ -110,7 +117,7 @@ class RetroMLGEnv(gym.Env):
     # --- gym API -------------------------------------------------------------------
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        self.backend.reset()
+        self.backend.reset(self.np_random)
         self.vars = self.reward_fn.reset(self.backend.ram(), self.backend.info())
         f = self._process(self.backend.frame())
         for _ in range(self._stack):
@@ -138,6 +145,21 @@ class RetroMLGEnv(gym.Env):
         self._steps += 1
         truncated = not terminated and self._steps >= self.max_steps
         return self._obs(), total, terminated, truncated, {"vars": dict(self.vars)}
+
+    def save_state(self) -> bytes:
+        return self.backend.save_state()
+
+    def load_state(self, data: bytes) -> None:
+        """Jump to a saved state mid-episode (manual mode). Reward deltas restart from there."""
+        self.backend.load_state(data)
+        self.vars = self.reward_fn.reset(self.backend.ram(), self.backend.info())
+        f = self._process(self.backend.frame())
+        for _ in range(self._stack):
+            self._frames.append(f)
+
+    def ram(self) -> np.ndarray:
+        """RAM as the config sees it (Genesis words byte-swapped back when ram.byteswap16 is set)."""
+        return self.reward_fn.view(self.backend.ram())
 
     def render(self):
         return self.backend.frame()

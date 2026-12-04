@@ -7,6 +7,8 @@
     python -m src.agents.play --run ... --checkpoint 300000      # watch an earlier checkpoint
     python -m src.agents.play --run ... --list                   # list the run's saved models
 
+    python -m src.agents.play --run ... --state Level2-1    # watch it try a different start
+
 Each new best episode is saved as video to <run>/videos/watch_* (--record off to disable).
 
 Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo, ESC quit.
@@ -52,6 +54,9 @@ def main(argv=None) -> list[float]:
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
+    p.add_argument("--state", default=None,
+                   help="start every episode from this save state (overrides the config's 'state'); "
+                        "comma-separate several to pick one at random per episode")
     p.add_argument("--record", choices=RECORD_CHOICES, default="mp4",
                    help="save each new best episode as video in the run's videos folder (off to disable)")
     p.add_argument("--record-keep", type=int, default=5, help="newest best-run videos to keep (0 = all)")
@@ -70,6 +75,8 @@ def main(argv=None) -> list[float]:
         raise SystemExit("--config is required when --model is not inside a run dir")
     cfg = load_config(a.config or cfg_run / "config.json")
     print(f"model: {model_path} ({model_steps(model_path) or 0:,} steps)")
+    if a.state:
+        cfg["state"] = a.state
     model = PPO.load(model_path, device="cpu")
     formats = record_formats(a.record)
     env = make_vec_env(cfg, a.n_envs, reset_mode=a.reset_mode, record=bool(formats))

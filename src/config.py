@@ -12,6 +12,7 @@ REPO_ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).
 CONFIG_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
 ROMS_DIR = REPO_ROOT / "roms"
+STATES_DIR = REPO_ROOT / "states"  # your own save states: states/<game>/<name>.state
 
 DEFAULTS: dict[str, Any] = {
     "backend": "retro",
@@ -91,6 +92,10 @@ def validate(cfg: dict) -> None:
     for key in ("game", "console"):
         if not cfg.get(key):
             raise ConfigError(f"config missing '{key}'")
+    st = cfg.get("state")
+    if st is not None and not isinstance(st, str) and not (
+            isinstance(st, list) and st and all(isinstance(x, str) for x in st)):
+        raise ConfigError("'state' must be a save-state name, a path, or a list of names")
     var_names = set(cfg["ram"]["vars"]) | set(cfg["ram"]["derived"])
     for name, spec in cfg["ram"]["vars"].items():
         if "address" not in spec and "info" not in spec:

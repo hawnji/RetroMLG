@@ -18,8 +18,8 @@ Download `RetroMLG-windows.zip` from the latest **windows-exe** workflow run (Ac
 or from a GitHub Release, unzip it anywhere, and double-click `RetroMLG.exe`. The launcher has Train /
 Watch agent / Play yourself tabs, an Import ROMs button and a Stop button (training saves its model first).
 **Start from** on the Train tab continues a saved run from any checkpoint, **Checkpoint** on the Watch tab picks
-which saved model to watch, and **Graphs** (or *Open live graphs* when training) shows reward over time.
-`configs/`, `roms/` and `runs/` sit next to the exe. The same commands work from a terminal:
+which saved model to watch, **Save state** starts at a level or your own F5 save, and **Graphs** (or *Open live graphs* when training) shows reward over time.
+`configs/`, `roms/`, `runs/` and `states/` sit next to the exe. The same commands work from a terminal:
 `RetroMLG.exe train --config nes/SuperMarioBros-Nes --n-envs 8 --watch` (also `play`, `manual`, `import`, `graphs`).
 From source, `python -m src.app` opens the same launcher.
 
@@ -121,6 +121,36 @@ Arrows = D-pad, `Z` = B, `X` = A, `Enter` = START, `Right Shift` = SELECT/MODE (
 `R` reset, `SPACE` pause, `+`/`-`/`0` speed, `F1` toggle live RAM vars. The overlay shows the same reward the agent gets,
 so it's the quickest way to check a reward config.
 
+### Save states: start training at a specific level or section
+
+Play to the spot you want, press `F5`: it's saved as `states/<game>/save-01.state` (then `save-02`, ...; rename
+the files freely). `F9` jumps back to your last save. Then start from it:
+
+```bash
+python -m src.agents.train --config nes/SuperMarioBros-Nes --state save-01          # every episode starts there
+python -m src.agents.train --config nes/SuperMarioBros-Nes --state save-01,Level2-1 # random pick per episode
+python -m src.agents.play  --run runs/SuperMarioBros-Nes/<timestamp> --state save-02
+python -m src.manual.manual_play --config nes/SuperMarioBros-Nes --state save-01
+```
+
+A name can be your own save, a state that ships with the game (`Level2-1`, ...) or a path to a `.state` file. To make it
+the default, set `"state"` in the config (a name or a list). Training copies your own states into the run folder, so a
+run stays watchable if you delete or rename them. In the launcher, pick it under **Save state**.
+
+### RAM inspector: find addresses for a new game's reward config
+
+```bash
+python -m src.manual.manual_play --config <console>/<Game> --inspect     # or press F2 while playing
+```
+
+A cheat-search side panel. `F3` starts a search over all RAM; then after something happens in the game, narrow the
+candidates: `1` unchanged, `2` changed, `3` increased, `4` decreased, `5` up by 1, `6` down by 1, `7` equals a value
+you type. Example, lives: `F3`, lose a life, `4`; play on safely, `1`; repeat. `F4` switches between 1-byte and
+2-byte values (console byte order). `PgUp`/`PgDn` select, `F7` adds the selection to the watch list (type a name),
+`Tab` switches to the watch list (`Del` removes), and `F8` writes the watch list into the config's `ram.vars`
+(the original is kept as `<config>.json.bak` the first time). Then add `reward`/`done` rules for them. Addresses
+already account for `byteswap16`, and the game is frozen while you type.
+
 ## Adding a game
 
 Create `configs/<console>/<Game>.json`. `game` is the Stable-Retro id (`python -c "import stable_retro; print(stable_retro.data.list_games())"`).
@@ -162,6 +192,9 @@ src/runs.py                run dirs: saved models/checkpoints, episode history
 src/tools/graphs.py        live training graphs (tkinter)
 src/manual/manual_play.py  human control
 src/manual/viewer.py       tiled pygame viewer
+src/manual/inspector.py    RAM inspector panel (manual mode)
+src/tools/ram_search.py    cheat-search logic + export to config
+src/env/states.py          save states (states/<game>/*.state)
 src/app.py                 launcher window + exe entry point
 packaging/                 Windows exe build (PyInstaller)
 configs/<console>/         per-game configs

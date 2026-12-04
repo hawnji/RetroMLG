@@ -2,9 +2,14 @@
 
     python -m src.manual.manual_play --config nes/SuperMarioBros-Nes
 
+    python -m src.manual.manual_play --config nes/SuperMarioBros-Nes --state Level2-1 --inspect
+
 Keys: arrows = D-pad, Z = B, X = A, C = C, A/S/D = Y/X/Z, Q/W = L/R,
       Enter = START, Right Shift = SELECT/MODE.
       SPACE pause, R reset, +/- speed, 0 uncapped, F1 toggle RAM vars, ESC quit.
+      F5 save state (states/<game>/save-NN.state, usable with --state for training)
+      F9 load the last state saved (or the start state)
+      F2 RAM inspector panel (find addresses for the reward config, see src/manual/inspector.py)
 """
 from __future__ import annotations
 
@@ -15,6 +20,8 @@ import pygame
 
 from src.config import load_config
 from src.env.base_env import RetroMLGEnv
+from src.env.states import next_save_path, write_state
+from src.manual.inspector import PANEL_W, RamInspector
 from src.manual.viewer import GridViewer
 
 KEYMAP = {
@@ -42,18 +49,42 @@ def main(argv=None) -> float:
     p.add_argument("--speed", type=float, default=1.0, help="1 = real time (60 fps), 0 = uncapped")
     p.add_argument("--scale", type=float, default=None)
     p.add_argument("--frames", type=int, default=0, help="quit after N frames (for tests)")
+    p.add_argument("--state", default=None,
+                   help="start from this save state (name in states/<game>/, built-in name, or .state path)")
+    p.add_argument("--inspect", action="store_true", help="open the RAM inspector panel (F2 toggles)")
     a = p.parse_args(argv)
 
     cfg = load_config(a.config)
+    if a.state:
+        cfg["state"] = a.state
     env = RetroMLGEnv(cfg, action_mode="buttons", frame_skip=1)
     env.reset()
     viewer = GridViewer(1, env.render().shape, f"RetroMLG manual: {cfg['game']}", scale=a.scale)
+    inspector = RamInspector(cfg, visible=a.inspect)
     speed, ret, show_vars, frame = a.speed, 0.0, True, 0
+    last_save: bytes | None = None
+    toast, toast_until = "", 0
     try:
         while not viewer.closed:
+            viewer.set_panel(PANEL_W if inspector.visible else 0)
+            viewer.keys_enabled = not inspector.typing
             for ev in viewer.poll():
+                if inspector.handle(ev, env.ram()):
+                    continue
                 if ev.type == pygame.KEYDOWN:
-                    if ev.key == pygame.K_r:
+                    if ev.key == pygame.K_F5:
+                        last_save = env.save_state()
+                        path = write_state(next_save_path(cfg["game"]), last_save)
+                        toast, toast_until = f"saved state '{path.stem}'", frame + 120
+                        print(f"saved state {path.stem} -> {path}")
+                    elif ev.key == pygame.K_F9:
+                        if last_save is None:
+                            env.reset()
+                        else:
+                            env.load_state(last_save)
+                        ret = 0.0
+                        toast, toast_until = "loaded last save" if last_save else "back to start", frame + 120
+                    elif ev.key == pygame.K_r:
                         env.reset()
                         ret = 0.0
                     elif ev.key == pygame.K_F1:
@@ -64,8 +95,9 @@ def main(argv=None) -> float:
                         speed = next((s for s in reversed(SPEEDS) if s < speed), SPEEDS[0]) if speed else SPEEDS[-1]
                     elif ev.unicode == "0":
                         speed = 0
-            if viewer.paused:
-                viewer.show([env.render()], ["PAUSED"])
+            panel = inspector.lines(env.ram()) if inspector.visible else None
+            if viewer.paused or inspector.typing:
+                viewer.show([env.render()], ["PAUSED"], panel=panel)
                 viewer.tick(15)
                 continue
             _, r, term, trunc, info = env.step(pad_from_keys(pygame.key.get_pressed(), env.buttons))
@@ -74,11 +106,13 @@ def main(argv=None) -> float:
             label = f"R {ret:.1f}"
             if show_vars:
                 label += "  " + " ".join(f"{k}={v:g}" for k, v in info["vars"].items())
+            if frame < toast_until:
+                label = f"{toast}   {label}"
             if term or trunc:
                 print(f"episode over ({'done rule' if term else 'time limit'}), return {ret:.1f}")
                 env.reset()
                 ret = 0.0
-            viewer.show([env.render()], [label], status=f"speed {'max' if not speed else f'{speed}x'}")
+            viewer.show([env.render()], [label], status=f"speed {'max' if not speed else f'{speed}x'}", panel=panel)
             viewer.tick(speed * 60)
             if a.frames and frame >= a.frames:
                 break

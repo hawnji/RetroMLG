@@ -5,6 +5,8 @@
 
 Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, checkpoints/, videos/, final_model.zip}
     python -m src.agents.train --config ... --watch --view spotlight --reset-mode sync
+    python -m src.agents.train --config ... --state save-03          # start at your F5 save state
+    python -m src.agents.train --config ... --state save-01,save-02  # random one per episode
 
 Watch window keys: SPACE pause training, H hide screens (full speed), V cycle grid/spotlight/solo,
 ESC close window (training continues).
@@ -39,6 +41,7 @@ from src.config import RUNS_DIR, game_slug, load_config
 from src.runs import latest_model, model_steps, pick_model, run_of
 from src.manual.viewer import VIEWS
 from src.agents.masked_buffer import FrozenMaskCallback, MaskedRolloutBuffer
+from src.env.states import as_list
 from src.env.recorder import BestRecorder
 from src.env.sync import RESET_MODES
 from src.tools.video import RECORD_CHOICES, record_formats
@@ -153,6 +156,31 @@ class StopFileCallback(BaseCallback):
         return False
 
 
+def _keep_states(cfg: dict, run_dir: Path) -> None:
+    """Copy the run's own start states into the run dir and point the saved config at the copies, so
+    the run can be watched later even if states/ changes. Built-in states stay as names."""
+    import shutil
+
+    from src.env.states import find_state, game_dir
+    names = as_list(cfg.get("state"))
+    if not names:
+        return
+    kept = []
+    for n in names:
+        src = find_state(cfg["game"], n)  # fails early with the list of available states
+        if src.resolve().is_relative_to(run_dir.resolve()):  # resumed run: already the run's own copy
+            kept.append(n)
+        elif src.parent == game_dir(cfg["game"]) or Path(n).suffix == ".state":
+            dst = run_dir / "states" / src.name
+            dst.parent.mkdir(exist_ok=True)
+            shutil.copyfile(src, dst)
+            kept.append(str(dst))
+        else:
+            kept.append(n)
+    cfg["state"] = kept if len(kept) > 1 else kept[0]
+    print(f"start state(s): {', '.join(names)}")
+
+
 def make_logger(log_dir: Path, resume_stamp: str | None) -> Logger:
     """stdout + CSV, plus TensorBoard when installed (not in the exe). A resumed session writes its own
     progress-resume-<stamp>.csv; TensorBoard just adds an event file and its curves continue."""
@@ -180,6 +208,9 @@ def parse_args(argv=None):
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
+    p.add_argument("--state", default=None,
+                   help="start every episode from this save state (overrides the config's 'state'); "
+                        "comma-separate several to pick one at random per episode")
     p.add_argument("--curiosity", choices=CURIOSITY_MODES, default=None,
                    help="RND novelty bonus: auto (default: on only if the config has no reward rules), "
                         "off, mix (config reward + novelty) or only (novelty only)")
@@ -226,6 +257,8 @@ def main(argv=None) -> Path:
     cfg = load_config(a.config or (src_run / "config.json"))
     if a.frame_skip:
         cfg["frame_skip"] = a.frame_skip
+    if a.state:
+        cfg["state"] = as_list(a.state)
     slug = game_slug(cfg)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     if in_place:
@@ -239,6 +272,7 @@ def main(argv=None) -> Path:
         (run_dir / "args.json").write_text(json.dumps(meta, indent=2))
     for d in (monitor_dir, log_dir, run_dir / "checkpoints"):
         d.mkdir(parents=True, exist_ok=True)
+    _keep_states(cfg, run_dir)
     if not (run_dir / "config.json").exists():
         (run_dir / "config.json").write_text(json.dumps({k: v for k, v in cfg.items() if k != "_path"}, indent=2))
     print(f"run dir: {run_dir}")
