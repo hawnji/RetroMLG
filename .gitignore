@@ -11,3 +11,4 @@ states/*
 launcher_settings.json
 launcher_settings.tmp
 configs/**/*.bak
+src/_build.py

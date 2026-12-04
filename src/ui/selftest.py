@@ -34,6 +34,21 @@ def main(argv=None):
         app.root.update()
         print(f"reward editor ok: {len(ed.raw['ram']['vars'])} values, {len(ed.raw['reward']['rules'])} rewards")
         ed.win.destroy()
+    # welcome, help (every tab) and an error popup
+    wel = app.show_welcome()
+    app.root.update()
+    wel.close()
+    hw = app.open_help()
+    for i in range(3):
+        hw.nb.select(i)
+        app.root.update()
+    print(f"help ok: version {app.version}")
+    hw.win.destroy()
+    dlg = app.show_problem("Traceback (most recent call last):\nRomMissingError: No ROM for 'Test-Nes'. x")
+    dlg.toggle_details()
+    app.root.update()
+    print(f"error popup ok: {dlg.problem.title}")
+    dlg.win.destroy()
     app.root.destroy()
     if argv and "--strict-dnd" in argv and not app.dnd:
         sys.exit("drag and drop missing")

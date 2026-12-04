@@ -37,8 +37,8 @@ class RetroBackend(Backend):
             self.env = retro.make(game, **kwargs)
         except FileNotFoundError as e:  # ROM not imported
             raise RomMissingError(
-                f"No ROM for '{game}'. Put your own ROM file in roms/ and run:\n"
-                f"    python -m src.tools.import_roms roms/\n({e})"
+                f"No ROM for '{game}'. In the launcher click 'Add ROMs...' (or drag the ROM file onto it).\n"
+                f"From a terminal: python -m src.tools.import_roms roms/\n({e})"
             ) from e
         self.buttons = [b if b is not None else f"_{i}" for i, b in enumerate(self.env.buttons)]
         self.game = game
