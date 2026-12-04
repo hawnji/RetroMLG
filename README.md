@@ -53,6 +53,22 @@ python -m src.agents.train --config genesis/Airstriker-Genesis --n-envs 4 --time
 - Training always runs as fast as the CPU allows; `--watch-fps` only caps redraws. `--frame-skip N` makes each agent action cover more frames.
 - `--resume runs/.../final_model.zip` continues a run. Ctrl+C saves and exits.
 
+### Curiosity (games without a reward config)
+
+Any game you've imported can train before you write a config: use `retro:<StableRetroId>`. With no reward
+rules, training switches on curiosity (Random Network Distillation): the agent is rewarded for reaching
+screens it hasn't seen much, and an episode ends when Stable-Retro's built-in scenario says game over.
+
+```bash
+python -m src.agents.train --config retro:Airstriker-Genesis-v0 --n-envs 4 --watch   # untuned game
+python -m src.agents.train --config nes/SuperMarioBros-Nes --curiosity mix             # config reward + novelty
+```
+
+- `--curiosity auto|off|mix|only`: `auto` (default) is `only` for games without reward rules and `off` otherwise. Or set `"reward": {"curiosity": "mix"}` in a config.
+- `--curiosity-coef` scales the novelty bonus (default 1). The bonus is normalised, so 0.1 to 1 works for most games in `mix`.
+- `monitor/` and `rollout/ep_rew_mean` still log the game's own config reward, so you can see whether exploring helps. The novelty side is logged as `rnd/int`, `rnd/int_raw` and `rnd/loss`; its state is saved as `rnd.pt` and reloaded by `--resume`.
+- The launcher lists imported games without a config as `retro:...` and has a Curiosity option on the Train tab.
+
 Outputs go to `runs/<game>/<timestamp>/`: `config.json` (snapshot), `args.json`, `monitor/` (per-env episode CSVs),
 `logs/` (progress.csv + TensorBoard: `tensorboard --logdir runs`), `checkpoints/`, `final_model.zip`.
 
@@ -109,7 +125,7 @@ src/env/retro_backend.py   Stable-Retro backend (raw emulator only)
 src/env/pyboy_backend.py   planned
 src/env/vec.py             1..16 parallel envs
 src/rewards/from_ram.py    reward/done from RAM rules
-src/rewards/curiosity.py   RND fallback (planned)
+src/rewards/curiosity.py   RND curiosity bonus (VecEnv wrapper)
 src/agents/train.py        PPO training
 src/agents/play.py         run a trained agent
 src/manual/manual_play.py  human control
@@ -121,4 +137,4 @@ configs/<console>/         per-game configs
 
 ## Roadmap
 
-RND curiosity for games without a config, PyBoy Game Boy backend, DQN option, more games.
+PyBoy Game Boy backend, DQN option, more games.

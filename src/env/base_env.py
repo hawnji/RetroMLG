@@ -36,6 +36,10 @@ class Backend(ABC):
     def info(self) -> dict:
         return {}
 
+    def done(self) -> bool:
+        """The emulator's own game-over signal, if it has one (used when config done.use_backend)."""
+        return False
+
     def close(self) -> None:
         pass
 
@@ -63,6 +67,7 @@ class RetroMLGEnv(gym.Env):
         self.frame_skip = frame_skip or self.cfg["frame_skip"]
         self.max_steps = self.cfg["max_episode_steps"]
         self.action_mode = action_mode
+        self._backend_done = bool(self.cfg["done"].get("use_backend"))
 
         buttons = self.backend.buttons
         if action_mode == "discrete":
@@ -124,6 +129,7 @@ class RetroMLGEnv(gym.Env):
         for _ in range(self.frame_skip):
             self.backend.step(pad)
             r, done, self.vars = self.reward_fn.step(self.backend.ram(), self.backend.info())
+            done = done or (self._backend_done and self.backend.done())
             total += r
             if done:
                 terminated = True

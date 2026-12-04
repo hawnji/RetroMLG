@@ -43,12 +43,18 @@ class RetroBackend(Backend):
         self.buttons = [b if b is not None else f"_{i}" for i, b in enumerate(self.env.buttons)]
         self._frame: np.ndarray | None = None
         self._info: dict = {}
+        self._done = False
 
     def reset(self) -> None:
         self._frame, self._info = self.env.reset()
+        self._done = False
 
     def step(self, buttons: np.ndarray) -> None:
-        self._frame, _r, _term, _trunc, self._info = self.env.step(buttons)
+        self._frame, _r, term, trunc, self._info = self.env.step(buttons)
+        self._done = bool(term or trunc)
+
+    def done(self) -> bool:
+        return self._done
 
     def frame(self) -> np.ndarray:
         return self._frame

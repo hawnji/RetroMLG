@@ -37,8 +37,35 @@ def child_cmd(cmd: str, *args: str) -> list[str]:
 
 
 def list_configs() -> list[str]:
-    from src.config import CONFIG_DIR
-    return sorted(p.relative_to(CONFIG_DIR).with_suffix("").as_posix() for p in CONFIG_DIR.glob("*/*.json"))
+    """Tuned games (configs/), then installed Stable-Retro games without a config as retro:<GameId>."""
+    import json
+
+    from src.config import AUTO_PREFIX, CONFIG_DIR
+    paths = sorted(CONFIG_DIR.glob("*/*.json"))
+    tuned = []
+    for p in paths:
+        try:
+            tuned.append(json.loads(p.read_text()).get("game"))
+        except (OSError, ValueError):
+            pass
+    return [p.relative_to(CONFIG_DIR).with_suffix("").as_posix() for p in paths] + \
+        [AUTO_PREFIX + g for g in installed_games() if g not in tuned]
+
+
+def installed_games() -> list[str]:
+    try:
+        from src.env.retro_backend import _retro
+        retro = _retro()
+    except Exception:  # noqa: BLE001 - launcher must still open
+        return []
+    out = []
+    for g in retro.data.list_games():
+        try:
+            retro.data.get_romfile_path(g)
+            out.append(g)
+        except FileNotFoundError:
+            pass
+    return out
 
 
 def list_runs() -> list[str]:
@@ -54,6 +81,12 @@ VIEW_CHOICES = {
     "grid": "Grid: all instances the same size",
     "spotlight": "Spotlight: best running instance large",
     "solo": "Solo: only the best running instance",
+}
+CURIOSITY_CHOICES = {
+    "auto": "Auto: only for games without a reward config (retro:...)",
+    "off": "Off: game reward only",
+    "mix": "Mix: game reward + exploring new screens",
+    "only": "Only: exploring new screens, ignore game reward",
 }
 RESET_CHOICES = {
     "continuous": "Continuous: each restarts as soon as it fails",
@@ -100,7 +133,9 @@ class Launcher:
         self.reset_mode = tk.StringVar(value="continuous")
         self._row(t, 3, "View", self._choice(t, self.view, VIEW_CHOICES))
         self._row(t, 4, "Restart", self._choice(t, self.reset_mode, RESET_CHOICES))
-        ttk.Button(t, text="Start training", command=self.train).grid(row=5, column=0, sticky="w", pady=6)
+        self.curiosity = tk.StringVar(value="auto")
+        self._row(t, 5, "Curiosity", self._choice(t, self.curiosity, CURIOSITY_CHOICES))
+        ttk.Button(t, text="Start training", command=self.train).grid(row=6, column=0, sticky="w", pady=6)
 
         # Watch
         w = ttk.Frame(tabs, padding=8)
@@ -200,7 +235,8 @@ class Launcher:
         stop.unlink(missing_ok=True)
         args = ["train", "--config", self.game.get(), "--n-envs", self.n_envs.get(),
                 "--timesteps", self.timesteps.get().replace(",", "").replace("_", ""), "--stop-file", stop,
-                "--view", self.view.get(), "--reset-mode", self.reset_mode.get()]
+                "--view", self.view.get(), "--reset-mode", self.reset_mode.get(),
+                "--curiosity", self.curiosity.get()]
         if self.watch.get():
             args.append("--watch")
         self.start(f"train {self.game.get()}", *args, stop_file=stop)

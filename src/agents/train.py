@@ -10,6 +10,10 @@ Watch window keys: SPACE pause training, H hide screens (full speed), V cycle gr
 ESC close window (training continues).
 --reset-mode sync: finished instances wait (greyed out) until all have finished, then all restart.
 Their idle steps are left out of PPO updates, so training data stays clean.
+
+Games without a reward config train on curiosity (RND novelty bonus), see src/rewards/curiosity.py:
+    python -m src.agents.train --config retro:Airstriker-Genesis-v0          # any installed game, no config
+    python -m src.agents.train --config nes/SuperMarioBros-Nes --curiosity mix  # config reward + novelty
 """
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ from src.manual.viewer import VIEWS
 from src.agents.masked_buffer import FrozenMaskCallback, MaskedRolloutBuffer
 from src.env.sync import RESET_MODES
 from src.env.vec import MAX_ENVS, make_vec_env
+from src.rewards.curiosity import CURIOSITY_MODES, VecRND, resolve_mode
 
 PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=4,
                     gamma=0.99, gae_lambda=0.95, clip_range=0.1, ent_coef=0.01, vf_coef=0.5)
@@ -86,6 +91,31 @@ class WatchCallback(BaseCallback):
             self.viewer.close()
 
 
+class CuriosityCallback(BaseCallback):
+    """Logs rnd/* to progress.csv every rollout and saves the RND state next to each checkpoint."""
+
+    def __init__(self, rnd: VecRND, save_path: Path):
+        super().__init__()
+        self.rnd, self.save_path = rnd, save_path
+
+    def _on_step(self) -> bool:
+        return True
+
+    def _on_rollout_end(self) -> None:
+        for k, v in self.rnd.pop_stats().items():
+            self.logger.record(f"rnd/{k}", v)
+        self.rnd.save(self.save_path)
+
+
+def rnd_state_for(model_path: str | Path) -> Path | None:
+    """rnd.pt saved by a run, found from one of its model files (final_model.zip or checkpoints/*.zip)."""
+    p = Path(model_path).resolve()
+    for d in (p.parent, p.parent.parent):
+        if (d / "rnd.pt").exists():
+            return d / "rnd.pt"
+    return None
+
+
 class StopFileCallback(BaseCallback):
     """Stop cleanly (model still saved) once `path` exists. The launcher uses it as a Stop button."""
 
@@ -113,6 +143,10 @@ def parse_args(argv=None):
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
+    p.add_argument("--curiosity", choices=CURIOSITY_MODES, default=None,
+                   help="RND novelty bonus: auto (default: on only if the config has no reward rules), "
+                        "off, mix (config reward + novelty) or only (novelty only)")
+    p.add_argument("--curiosity-coef", type=float, default=1.0, help="weight of the novelty bonus")
     p.add_argument("--watch-fps", type=float, default=30, help="window redraws per second while watching")
     p.add_argument("--n-steps", type=int, default=None, help="PPO rollout length per env (overrides config)")
     p.add_argument("--checkpoint-every", type=int, default=100_000, help="timesteps between checkpoints")
@@ -138,6 +172,14 @@ def main(argv=None) -> Path:
     print(f"run dir: {run_dir}")
 
     env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"), reset_mode=a.reset_mode)
+    curiosity = resolve_mode(cfg, a.curiosity)
+    rnd = None
+    if curiosity != "off":
+        rnd = env = VecRND(env, curiosity, a.curiosity_coef, frame_channels=1 if cfg["obs"]["grayscale"] else 3,
+                           device=a.device, seed=a.seed)
+        if a.resume and rnd_state_for(a.resume):
+            rnd.load(rnd_state_for(a.resume))
+    print(f"curiosity: {curiosity}" + ("" if curiosity == "off" else f" (coef {a.curiosity_coef})"))
     hp = {**PPO_DEFAULTS, **cfg.get("train", {})}
     if a.n_steps:
         hp["n_steps"] = a.n_steps
@@ -159,6 +201,8 @@ def main(argv=None) -> Path:
     callbacks = [CheckpointCallback(max(1, a.checkpoint_every // a.n_envs), str(run_dir / "checkpoints"), "ppo")]
     if a.reset_mode == "sync":
         callbacks.append(FrozenMaskCallback())
+    if rnd is not None:
+        callbacks.append(CuriosityCallback(rnd, run_dir / "rnd.pt"))
     if a.stop_file:
         callbacks.append(StopFileCallback(a.stop_file))
     if a.watch:
@@ -169,6 +213,8 @@ def main(argv=None) -> Path:
         print("interrupted, saving model")
     finally:
         model.save(run_dir / "final_model")
+        if rnd is not None:
+            rnd.save(run_dir / "rnd.pt")
         env.close()
     print(f"saved {run_dir / 'final_model.zip'}")
     return run_dir
