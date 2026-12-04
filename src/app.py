@@ -4,6 +4,7 @@
     RetroMLG.exe train --config ...    same flags as python -m src.agents.train
     RetroMLG.exe play|manual|import|graphs ...
     RetroMLG.exe video-test [dir]      check the bundled video encoder
+    RetroMLG.exe some.nes other.zip    open the launcher and add those ROMs (drag files onto the exe)
 
 The window runs each task as a child process (the same exe with a sub-command), so the launcher
 stays responsive, several tasks can run at once, and each task's output streams into the log pane.
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 COMMANDS = {
@@ -25,6 +27,7 @@ COMMANDS = {
     "import": "src.tools.import_roms",
     "graphs": "src.tools.graphs",
     "video-test": "src.tools.video",  # writes a test MP4 + GIF: checks the bundled encoder works
+    "ui-test": "src.ui.selftest",  # opens every launcher window once and closes them (CI smoke test)
 }
 NEW_RUN = "New run"
 
@@ -89,11 +92,6 @@ def checkpoint_choices(run: Path) -> dict[str, str]:
     return out
 
 
-VIEW_CHOICES = {
-    "grid": "Grid: all instances the same size",
-    "spotlight": "Spotlight: best running instance large",
-    "solo": "Solo: only the best running instance",
-}
 DEFAULT_STATE = "(game's normal start)"
 
 
@@ -114,153 +112,224 @@ def config_game(cfg_name_or_path) -> str | None:
         return None
 
 
-CURIOSITY_CHOICES = {
-    "auto": "Auto: only for games without a reward config (retro:...)",
-    "off": "Off: game reward only",
-    "mix": "Mix: game reward + exploring new screens",
-    "only": "Only: exploring new screens, ignore game reward",
-}
-RECORD_CHOICES = {
-    "mp4": "MP4 video of each new best run",
-    "gif": "GIF of each new best run",
-    "both": "MP4 + GIF of each new best run",
-    "off": "Off",
-}
-RESET_CHOICES = {
-    "continuous": "Continuous: each restarts as soon as it fails",
-    "sync": "Sync: all play until they fail, then restart together",
-}
+def config_name_for(game_id: str, names: list[str]) -> str | None:
+    """Launcher list entry for a Stable-Retro game id: its tuned config if there is one, else retro:<id>."""
+    from src.config import AUTO_PREFIX
+    for n in names:
+        if not n.startswith(AUTO_PREFIX) and config_game(n) == game_id:
+            return n
+    return AUTO_PREFIX + game_id if AUTO_PREFIX + game_id in names else None
+
+
+def _values(box) -> list[str]:
+    """A combobox's items as a list (Tk returns '' when there are none)."""
+    v = box.cget("values")
+    return list(box.tk.splitlist(v)) if v else []
+
+
+ROM_FILETYPES = [("ROM files", "*.nes *.sfc *.smc *.md *.gen *.smd *.bin *.gb *.gbc *.gba *.sms *.gg *.zip"),
+                 ("All files", "*.*")]
+CUSTOM = "(custom)"
 
 
 class Launcher:
-    def __init__(self):
+    """The RetroMLG window. Every button runs the same command you could type, as a child process."""
+
+    def __init__(self, import_on_start: list[str] | None = None, store=None):
         import tkinter as tk
         from tkinter import ttk
 
         from src.config import RUNS_DIR
+        from src.ui import options
+        from src.ui.store import Store
+        from src.ui.widgets import OptionForm, help_icon, tip
         self.tk, self.ttk = tk, ttk
+        self.store = store or Store()
         self.procs: list[tuple[str, subprocess.Popen, Path | None]] = []
-        self.root = root = tk.Tk()
+        import queue
+        self.ui_queue: queue.Queue = queue.Queue()
+        self.root = root = self._make_root()
         root.title("RetroMLG")
-        root.minsize(620, 520)
+        root.minsize(720, 600)
         RUNS_DIR.mkdir(exist_ok=True)
+        self.cur_game: str | None = None  # game whose settings the form shows (for per-game memory)
 
-        pad = {"padx": 6, "pady": 4}
+        pad = {"padx": 8, "pady": 4}
+        # --- game row ------------------------------------------------------------------------------
         top = ttk.Frame(root)
         top.pack(fill="x", **pad)
-        ttk.Label(top, text="Game").pack(side="left")
+        ttk.Label(top, text="Game", font=("TkDefaultFont", 10, "bold")).pack(side="left")
         self.game = tk.StringVar()
-        self.game_box = ttk.Combobox(top, textvariable=self.game, state="readonly", width=40)
+        self.game_box = ttk.Combobox(top, textvariable=self.game, state="readonly", width=42)
         self.game_box.pack(side="left", padx=6)
-        self.game_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh_states())
-        ttk.Button(top, text="Import ROMs...", command=self.import_roms).pack(side="right")
+        self.game_box.bind("<<ComboboxSelected>>", lambda _e: self.on_game_change())
+        tip(self.game_box, "Games with rewards set up are listed first. 'retro:' games are imported but have no "
+                           "rewards yet: they train on curiosity, or click Edit rewards to set some up.")
+        tip(ttk.Button(top, text="New game wizard...", command=self.open_wizard), "Step-by-step: add a ROM, "
+            "make a starting save state, set up rewards, start training.").pack(side="right")
+        tip(ttk.Button(top, text="Edit rewards...", command=self.open_reward_editor),
+            "What the AI gets points for, and when a try ends, for the selected game.").pack(side="right", padx=4)
+        tip(ttk.Button(top, text="Add ROMs...", command=self.add_roms),
+            "Pick ROM files (or a .zip) to add games. You can also drag ROM files onto this window.").pack(
+            side="right")
 
         st = ttk.Frame(root)
-        st.pack(fill="x", padx=6)
-        ttk.Label(st, text="Save state").pack(side="left")
+        st.pack(fill="x", padx=8)
+        ttk.Label(st, text="Start at").pack(side="left")
         self.state = tk.StringVar(value=DEFAULT_STATE)
         self.state_box = ttk.Combobox(st, textvariable=self.state, state="readonly", width=32)
         self.state_box.pack(side="left", padx=6)
-        ttk.Label(st, text="(save states: F5 while playing yourself)").pack(side="left")
+        help_icon(st, "Where each try starts: the game's normal start, a level, or a save state you made with F5 "
+                      "while playing yourself. Used by Train and Play yourself.").pack(side="left")
+        self.drop_hint = ttk.Label(st, text="", foreground="#777")
+        self.drop_hint.pack(side="right")
 
-        tabs = ttk.Notebook(root)
+        tabs = self.tabs = ttk.Notebook(root)
         tabs.pack(fill="x", **pad)
+        self.forms: dict[str, OptionForm] = {}
+        self.preset_vars: dict = {}
 
-        # Train
+        # --- Train -----------------------------------------------------------------------------------
         t = ttk.Frame(tabs, padding=8)
-        tabs.add(t, text="Train")
-        self.n_envs = tk.IntVar(value=min(8, os.cpu_count() or 4))
-        self.timesteps = tk.StringVar(value="1000000")
-        self.watch = tk.BooleanVar(value=True)
-        self._row(t, 0, "Parallel emulators", ttk.Spinbox(t, from_=1, to=16, textvariable=self.n_envs, width=6))
-        self._row(t, 1, "Timesteps", ttk.Entry(t, textvariable=self.timesteps, width=12))
-        ttk.Checkbutton(t, text="Show live view (SPACE pause, H hide, V change view)", variable=self.watch).grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=2)
-        self.view = tk.StringVar(value="grid")
-        self.reset_mode = tk.StringVar(value="continuous")
-        self._row(t, 3, "View", self._choice(t, self.view, VIEW_CHOICES))
-        self._row(t, 4, "Restart", self._choice(t, self.reset_mode, RESET_CHOICES))
-        self.curiosity = tk.StringVar(value="auto")
-        self._row(t, 5, "Curiosity", self._choice(t, self.curiosity, CURIOSITY_CHOICES))
-        self.record = tk.StringVar(value="mp4")
-        self._row(t, 6, "Record best runs", self._choice(t, self.record, RECORD_CHOICES))
+        tabs.add(t, text="  Train  ")
+        self._preset_row(t, "train")
+        self.forms["train"] = OptionForm(t, options.TRAIN, start_row=1, on_change=lambda: self._customised("train"),
+                                         advanced_later=True)
+        r = self.forms["train"].next_row
         self.resume_run = tk.StringVar(value=NEW_RUN)
         self.resume_box = ttk.Combobox(t, textvariable=self.resume_run, state="readonly", width=44)
         self.resume_box.bind("<<ComboboxSelected>>", lambda _e: self._fill_ckpts(self.resume_run, self.resume_ckpt))
-        self._row(t, 7, "Start from", self.resume_box)
+        self._row(t, r, "Continue from", self.resume_box, "New run starts from scratch. Pick an earlier run to "
+                  "keep training it (Training length is then how many MORE steps).")
         self.resume_ckpt = self._ckpt_box(t)
-        self._row(t, 8, "Checkpoint", self.resume_ckpt)
-        self.live_graphs = tk.BooleanVar(value=True)
-        ttk.Checkbutton(t, text="Open live graphs (reward over time)", variable=self.live_graphs).grid(
-            row=9, column=0, columnspan=2, sticky="w", pady=2)
-        ttk.Button(t, text="Start training", command=self.train).grid(row=10, column=0, sticky="w", pady=6)
+        self._row(t, r + 1, "Checkpoint", self.resume_ckpt, "Which saved copy of that run to continue. The latest "
+                  "keeps going in the same run; an older one starts a new branch so the original is kept.")
+        r = self.forms["train"].add_advanced(t, r + 2)
+        self._buttons(t, r, ("Start training", self.train), ("Show command", lambda: self.show_command("train")))
 
-        # Watch
+        # --- Watch -----------------------------------------------------------------------------------
         w = ttk.Frame(tabs, padding=8)
-        tabs.add(w, text="Watch agent")
+        tabs.add(w, text="  Watch agent  ")
+        self._preset_row(w, "watch")
         self.run = tk.StringVar()
         self.run_box = ttk.Combobox(w, textvariable=self.run, state="readonly", width=44)
-        self.run_box.bind("<<ComboboxSelected>>", lambda _e: self._fill_ckpts(self.run, self.play_ckpt))
-        self._row(w, 0, "Trained run", self.run_box)
+        self.run_box.bind("<<ComboboxSelected>>", lambda _e: (self._fill_ckpts(self.run, self.play_ckpt),
+                                                              self.refresh_states()))
+        self._row(w, 1, "Trained run", self.run_box, "A training run (game / date-time). Runs appear once they "
+                  "have saved a model.")
         self.play_ckpt = self._ckpt_box(w)
-        self.play_envs = tk.IntVar(value=1)
-        self.speed = tk.StringVar(value="1")
-        self._row(w, 1, "Checkpoint", self.play_ckpt)
-        self._row(w, 2, "Instances", ttk.Spinbox(w, from_=1, to=16, textvariable=self.play_envs, width=6))
-        self._row(w, 3, "Speed (0 = max)", ttk.Combobox(w, textvariable=self.speed, width=6,
-                                                       values=["0.5", "1", "2", "4", "8", "16", "0"]))
-        self.play_view = tk.StringVar(value="spotlight")
-        self.play_reset = tk.StringVar(value="continuous")
-        self._row(w, 4, "View", self._choice(w, self.play_view, VIEW_CHOICES))
-        self._row(w, 5, "Restart", self._choice(w, self.play_reset, RESET_CHOICES))
-        self.play_record = tk.StringVar(value="mp4")
-        self._row(w, 6, "Record best runs", self._choice(w, self.play_record, RECORD_CHOICES))
+        self._row(w, 2, "Checkpoint", self.play_ckpt, "Which saved copy to watch: the latest is the most "
+                  "trained. Older ones show how it played earlier.")
         self.play_state = tk.StringVar(value=DEFAULT_STATE)
         self.play_state_box = ttk.Combobox(w, textvariable=self.play_state, state="readonly", width=32)
-        self._row(w, 7, "Save state", self.play_state_box)
-        self.run_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh_states(), add="+")
-        wb = ttk.Frame(w)
-        wb.grid(row=8, column=0, columnspan=2, sticky="w", pady=6)
-        ttk.Button(wb, text="Watch", command=self.play).pack(side="left")
-        ttk.Button(wb, text="Graphs", command=self.graphs).pack(side="left", padx=6)
+        self._row(w, 3, "Start at", self.play_state_box, "Where each try starts (save states of that run's game).")
+        self.forms["watch"] = OptionForm(w, options.WATCH, start_row=4, on_change=lambda: self._customised("watch"))
+        self._buttons(w, self.forms["watch"].next_row, ("Watch", self.play), ("Graphs", self.graphs),
+                      ("Show command", lambda: self.show_command("watch")))
 
-        # Manual
+        # --- Play yourself ---------------------------------------------------------------------------
         m = ttk.Frame(tabs, padding=8)
-        tabs.add(m, text="Play yourself")
-        ttk.Label(m, justify="left", text=(
+        tabs.add(m, text="  Play yourself  ")
+        self._preset_row(m, "play")
+        ttk.Label(m, justify="left", foreground="#444", text=(
             "Arrows = D-pad, Z = B, X = A, Enter = START, Right Shift = SELECT\n"
-            "R reset, SPACE pause, +/- speed, F1 RAM vars, ESC quit\n"
-            "F5 save state, F9 load last save, F2 RAM inspector")).grid(row=0, column=0, columnspan=2, sticky="w")
-        self.inspect = tk.BooleanVar(value=False)
-        ttk.Checkbutton(m, text="Open RAM inspector (find addresses for reward configs)",
-                        variable=self.inspect).grid(row=1, column=0, columnspan=2, sticky="w", pady=2)
-        ttk.Button(m, text="Play", command=self.manual).grid(row=2, column=0, sticky="w", pady=6)
-        ttk.Button(m, text="Open save states folder", command=self.open_states).grid(row=2, column=1, sticky="w")
+            "R reset, SPACE pause, +/- speed, F1 show RAM values, ESC quit\n"
+            "F5 save state (then pick it under Start at), F9 load last save, F2 RAM inspector")).grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
+        self.forms["play"] = OptionForm(m, options.PLAY, start_row=2, on_change=lambda: self._customised("play"))
+        self._buttons(m, self.forms["play"].next_row, ("Play", self.manual),
+                      ("Open save states folder", self.open_states), ("Show command", lambda: self.show_command("play")))
 
+        # --- bottom bar + log ----------------------------------------------------------------------------
         bar = ttk.Frame(root)
         bar.pack(fill="x", **pad)
-        ttk.Button(bar, text="Stop all", command=self.stop_all).pack(side="left")
+        tip(ttk.Button(bar, text="Stop all", command=self.stop_all),
+            "Stops everything that's running. Training saves its model first.").pack(side="left")
         ttk.Button(bar, text="Open runs folder", command=lambda: self.open_folder(RUNS_DIR)).pack(side="left", padx=6)
-        ttk.Button(bar, text="Refresh lists", command=self.refresh).pack(side="left")
+        tip(ttk.Button(bar, text="Refresh lists", command=self.refresh),
+            "Re-scan games, runs and save states.").pack(side="left")
         self.status = ttk.Label(bar, text="")
         self.status.pack(side="right")
 
-        self.log = tk.Text(root, height=14, wrap="none", state="disabled", font=("Consolas", 9))
+        self.log = tk.Text(root, height=12, wrap="none", state="disabled", font=("Consolas", 9))
         self.log.pack(fill="both", expand=True, **pad)
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._setup_drop()
+        self.forms["watch"].set(options.clean("watch", self.store.get("watch", {})))
         self.refresh()
-        self.write("Pick a game and start. Your ROMs go in the roms folder, then click Import ROMs.\n")
-        root.after(500, self.poll)
+        last = self.store.get("last_game")
+        if last in _values(self.game_box):
+            self.game.set(last)
+        if self.store.get("last_run") in _values(self.run_box):
+            self.run.set(self.store.get("last_run"))
+            self._fill_ckpts(self.run, self.play_ckpt)
+        self.on_game_change(save_previous=False)
+        tabs.select(self.store.get("last_tab", 0) if isinstance(self.store.get("last_tab"), int) else 0)
+        if not [c for c in _values(self.game_box) if "Airstriker" not in c]:
+            self.write("Welcome! Click 'New game wizard...' to add your first game, or try training on Airstriker "
+                       "(a free game that comes with RetroMLG).\n")
+        else:
+            self.write("Pick a game and a tab, then press the big button. Hover over anything for help.\n")
+        if import_on_start:
+            root.after(300, self.import_paths, import_on_start)
+        root.after(100, self.poll)
 
-    def _choice(self, parent, var, choices: dict):
-        """Combobox showing friendly labels for CLI values; `var` holds the CLI value."""
-        shown = self.tk.StringVar(value=choices[var.get()])
-        box = self.ttk.Combobox(parent, textvariable=shown, values=list(choices.values()),
-                                state="readonly", width=44)
-        rev = {v: k for k, v in choices.items()}
-        box.bind("<<ComboboxSelected>>", lambda _e: var.set(rev[shown.get()]))
-        return box
+    # ---- construction helpers ------------------------------------------------------------------------
+    def _make_root(self):
+        try:
+            from tkinterdnd2 import TkinterDnD
+            root = TkinterDnD.Tk()
+            self.dnd = True
+            return root
+        except Exception:  # noqa: BLE001 - drag and drop is optional
+            self.dnd = False
+            return self.tk.Tk()
+
+    def _setup_drop(self):
+        if not self.dnd:
+            return
+        try:
+            from tkinterdnd2 import DND_FILES
+            self.root.drop_target_register(DND_FILES)
+            self.root.dnd_bind("<<Drop>>", lambda e: self.import_paths(list(self.root.tk.splitlist(e.data))))
+            self.drop_hint.configure(text="Tip: drag ROM files onto this window to add them")
+        except Exception:  # noqa: BLE001
+            self.dnd = False
+
+    def _row(self, parent, row, label, widget, help_text=""):
+        from src.ui.widgets import help_icon, tip
+        lab = self.ttk.Label(parent, text=label)
+        lab.grid(row=row, column=0, sticky="w", pady=2)
+        widget.grid(row=row, column=1, sticky="w", padx=6, pady=2)
+        if help_text:
+            tip(lab, help_text)
+            tip(widget, help_text)
+            help_icon(parent, help_text).grid(row=row, column=2, sticky="w")
+
+    def _buttons(self, parent, row, *buttons):
+        f = self.ttk.Frame(parent)
+        f.grid(row=row, column=0, columnspan=3, sticky="w", pady=(8, 2))
+        for i, (text, cmd) in enumerate(buttons):
+            b = self.ttk.Button(f, text=text, command=cmd)
+            b.pack(side="left", padx=(0 if i == 0 else 6, 0), ipadx=8 if i == 0 else 0, ipady=3 if i == 0 else 0)
+
+    def _preset_row(self, parent, tab):
+        from src.ui.widgets import tip
+        f = self.ttk.Frame(parent)
+        f.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+        self.ttk.Label(f, text="Preset").pack(side="left")
+        var = self.tk.StringVar(value=CUSTOM)
+        box = self.ttk.Combobox(f, textvariable=var, state="readonly", width=28)
+        box.pack(side="left", padx=6)
+        box.bind("<<ComboboxSelected>>", lambda _e: self.apply_preset(tab, var.get()))
+        tip(box, "One-click settings. Pick one, then adjust anything you like.")
+        tip(self.ttk.Button(f, text="Save as preset...", command=lambda: self.save_preset(tab)),
+            "Save the settings below under a name, to pick again later.").pack(side="left")
+        tip(self.ttk.Button(f, text="Delete preset", command=lambda: self.delete_preset(tab)),
+            "Delete the selected preset (only your own ones).").pack(side="left", padx=6)
+        self.preset_vars[tab] = (var, box)
+        self._fill_presets(tab)
 
     def _ckpt_box(self, parent):
         box = self.ttk.Combobox(parent, state="readonly", width=44)
@@ -280,15 +349,104 @@ class Launcher:
     def _ckpt_value(box) -> str | None:
         return box.choices.get(box.get())
 
-    def _row(self, parent, row, label, widget):
-        self.ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
-        widget.grid(row=row, column=1, sticky="w", padx=6, pady=2)
+    # ---- presets ------------------------------------------------------------------------------------
+    def _preset_names(self, tab) -> tuple[list[str], list[str]]:
+        from src.ui.options import BUILTIN_PRESETS
+        return list(BUILTIN_PRESETS[tab]), [n for n in self.store.presets(tab) if n not in BUILTIN_PRESETS[tab]]
 
+    def _fill_presets(self, tab, select: str | None = None):
+        var, box = self.preset_vars[tab]
+        builtin, mine = self._preset_names(tab)
+        box["values"] = [*builtin, *mine]
+        if select:
+            var.set(select)
+
+    def _customised(self, tab):
+        self.preset_vars[tab][0].set(CUSTOM)
+
+    def apply_preset(self, tab, name):
+        from src.ui.options import BUILTIN_PRESETS, apply_preset
+        preset = self.store.presets(tab).get(name) or BUILTIN_PRESETS[tab].get(name)
+        if preset is None:
+            return
+        self.forms[tab].set(apply_preset(tab, self.forms[tab].get(), preset))
+        self.preset_vars[tab][0].set(name)
+        self.write(f"Preset '{name}' applied.\n")
+
+    def save_preset(self, tab):
+        from tkinter import messagebox, simpledialog
+
+        from src.ui.options import BUILTIN_PRESETS
+        try:
+            values = self.forms[tab].values()
+        except ValueError as e:
+            messagebox.showerror("RetroMLG", str(e), parent=self.root)
+            return
+        cur = self.preset_vars[tab][0].get()
+        name = simpledialog.askstring("Save preset", "Name for these settings:", parent=self.root,
+                                      initialvalue="" if cur in (CUSTOM, *BUILTIN_PRESETS[tab]) else cur)
+        if not name or not name.strip():
+            return
+        name = name.strip()
+        if name in BUILTIN_PRESETS[tab]:
+            name += " (mine)"
+        self.store.save_preset(tab, name, values)
+        self.store.save()
+        self._fill_presets(tab, select=name)
+        self.write(f"Saved preset '{name}'.\n")
+
+    def delete_preset(self, tab):
+        from tkinter import messagebox
+        name = self.preset_vars[tab][0].get()
+        if name not in self.store.presets(tab):
+            messagebox.showinfo("RetroMLG", "Pick one of your own presets first (built-in ones can't be deleted).",
+                                parent=self.root)
+            return
+        if messagebox.askyesno("RetroMLG", f"Delete preset '{name}'?", parent=self.root):
+            self.store.delete_preset(tab, name)
+            self.store.save()
+            self._fill_presets(tab, select=CUSTOM)
+
+    # ---- remembering settings per game -------------------------------------------------------------------
+    def remember(self):
+        """Save the form's settings for the current game, plus the watch tab and window state."""
+        if self.cur_game:
+            self.store.remember_game(self.cur_game, train=self.forms["train"].get(), play=self.forms["play"].get(),
+                                     state=self.state.get(), preset_train=self.preset_vars["train"][0].get(),
+                                     preset_play=self.preset_vars["play"][0].get())
+            self.store.set("last_game", self.cur_game)
+        self.store.set("watch", self.forms["watch"].get())
+        self.store.set("last_run", self.run.get())
+        try:
+            self.store.set("last_tab", self.tabs.index(self.tabs.select()))
+        except Exception:  # noqa: BLE001
+            pass
+        self.store.save()
+
+    def on_game_change(self, save_previous: bool = True):
+        from src.ui.options import clean
+        if save_previous and self.cur_game and self.cur_game != self.game.get():
+            self.remember()
+        self.cur_game = self.game.get() or None
+        mem = self.store.game(self.cur_game) if self.cur_game else {}
+        if mem:  # a game you've used before: its own settings; a new game keeps what's on screen
+            self.forms["train"].set(clean("train", mem.get("train", {})))
+            self.forms["play"].set(clean("play", mem.get("play", {})))
+            for tab in ("train", "play"):
+                self.preset_vars[tab][0].set(mem.get(f"preset_{tab}", CUSTOM))
+        self.refresh_states()
+        if mem.get("state") in _values(self.state_box):
+            self.state.set(mem["state"])
+        if self.cur_game:
+            self.store.set("last_game", self.cur_game)
+
+    # ---- lists ----------------------------------------------------------------------------------------
     def refresh(self):
         cfgs = list_configs()
         self.game_box["values"] = cfgs
         if self.game.get() not in cfgs and cfgs:
             self.game.set(next((c for c in cfgs if "Airstriker" in c), cfgs[0]))
+            self.on_game_change(save_previous=False)
         runs = list_runs()
         self.run_box["values"] = runs
         if self.run.get() not in runs:
@@ -299,6 +457,15 @@ class Launcher:
         self._fill_ckpts(self.run, self.play_ckpt)
         self._fill_ckpts(self.resume_run, self.resume_ckpt)
         self.refresh_states()
+
+    def select_game(self, name: str):
+        """Select `name` in the game list (refreshing it first), loading its remembered settings."""
+        self.refresh()
+        if name in _values(self.game_box):
+            if self.cur_game and self.cur_game != name:
+                self.remember()
+            self.game.set(name)
+            self.on_game_change(save_previous=False)
 
     def refresh_states(self):
         from src.config import RUNS_DIR
@@ -311,58 +478,100 @@ class Launcher:
                 var.set(DEFAULT_STATE)
 
     @staticmethod
-    def _state_args(var) -> list[str]:
-        return [] if var.get() in ("", DEFAULT_STATE) else ["--state", var.get()]
+    def _state_list(var) -> list[str]:
+        return [] if var.get() in ("", DEFAULT_STATE) else [var.get()]
 
+    # ---- running tasks ----------------------------------------------------------------------------------
     def write(self, text: str):
         self.log.configure(state="normal")
         self.log.insert("end", text)
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    def start(self, name: str, *args: str, stop_file: Path | None = None, on_run_dir=None):
+    def error(self, msg: str):
+        from tkinter import messagebox
+        messagebox.showerror("RetroMLG", msg, parent=self.root)
+
+    def start(self, name: str, *args: str, stop_file: Path | None = None, on_run_dir=None, on_line=None,
+              on_exit=None):
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
         p = subprocess.Popen(child_cmd(*args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, text=True, errors="replace", creationflags=flags, env=env)
         self.procs.append((name, p, stop_file))
         self.write(f"\n--- {name} started ---\n")
-        threading.Thread(target=self._pump, args=(name, p, on_run_dir), daemon=True).start()
+        threading.Thread(target=self._pump, args=(name, p, on_run_dir, on_line, on_exit), daemon=True).start()
+        return p
 
-    def _pump(self, name, p, on_run_dir=None):
+    def _pump(self, name, p, on_run_dir=None, on_line=None, on_exit=None):
+        """Reader thread: hands each output line to the Tk thread through self.ui_queue (Tk isn't thread-safe)."""
+        call = self.ui_queue.put
         for line in p.stdout:
-            self.root.after(0, self.write, line)
+            if on_line and on_line(line) is False:
+                continue  # consumed (not shown)
+            call((self.write, line))
             if on_run_dir and line.startswith("run dir: "):
-                self.root.after(0, on_run_dir, Path(line[len("run dir: "):].strip()))
+                call((on_run_dir, Path(line[len("run dir: "):].strip())))
                 on_run_dir = None
         code = p.wait()
-        self.root.after(0, self.write, f"--- {name} finished (exit {code}) ---\n")
-        self.root.after(0, self.refresh)
+        call((self.write, f"--- {name} finished (exit {code}) ---\n"))
+        call((self.refresh,))
+        if on_exit:
+            call((on_exit, code))
 
     def poll(self):
+        import queue
+        try:
+            while True:
+                fn, *args = self.ui_queue.get_nowait()
+                try:
+                    fn(*args)
+                except Exception as e:  # noqa: BLE001 - a callback error must not stop the log
+                    self.write(f"(launcher error: {e})\n")
+        except queue.Empty:
+            pass
         self.procs = [t for t in self.procs if t[1].poll() is None]
-        self.status.configure(text=", ".join(n for n, _, _ in self.procs) or "idle")
-        self.root.after(500, self.poll)
+        self.status.configure(text=("Running: " + ", ".join(n for n, _, _ in self.procs)) if self.procs else "idle")
+        self.root.after(100, self.poll)
+
+    def build_args(self, tab: str, stop_file: Path | None = None) -> list[str]:
+        """The command line a tab's main button runs. Raises ValueError with a readable message."""
+        from src.config import RUNS_DIR
+        from src.ui import options
+        settings = self.forms[tab].values()
+        if tab == "train":
+            resume = None if self.resume_run.get() in ("", NEW_RUN) else RUNS_DIR / self.resume_run.get()
+            return options.train_args(settings, self.game.get(), self._state_list(self.state), resume=resume,
+                                      checkpoint=self._ckpt_value(self.resume_ckpt), stop_file=stop_file)
+        if tab == "watch":
+            return options.watch_args(settings, RUNS_DIR / self.run.get() if self.run.get() else "",
+                                      self._ckpt_value(self.play_ckpt), self._state_list(self.play_state))
+        return options.play_args(settings, self.game.get(), self._state_list(self.state))
+
+    def show_command(self, tab: str):
+        from src.ui.options import command_line
+        from src.ui.widgets import text_window
+        try:
+            cmd = command_line(self.build_args(tab))
+        except ValueError as e:
+            self.error(str(e))
+            return
+        text_window(self.root, "Command", "You never need this: it's what the button runs, in case you want to "
+                    "script it or share your exact settings.\n\n" + cmd)
 
     def train(self):
-        if not self.game.get():
-            return
-        stop = Path(tempfile.gettempdir()) / f"retromlg-stop-{os.getpid()}-{len(self.procs)}"
+        stop = Path(tempfile.gettempdir()) / f"retromlg-stop-{os.getpid()}-{len(self.procs)}-{int(time.time())}"
         stop.unlink(missing_ok=True)
-        args = ["train", "--config", self.game.get(), "--n-envs", self.n_envs.get(),
-                "--timesteps", self.timesteps.get().replace(",", "").replace("_", ""), "--stop-file", stop,
-                "--view", self.view.get(), "--reset-mode", self.reset_mode.get(), "--record", self.record.get(),
-                "--curiosity", self.curiosity.get(), *self._state_args(self.state)]
-        if self.watch.get():
-            args.append("--watch")
-        name = f"train {self.game.get()}"
-        if self.resume_run.get() != NEW_RUN:
-            from src.config import RUNS_DIR
-            run = RUNS_DIR / self.resume_run.get()
-            del args[1:3]  # the run's own config
-            args += ["--resume", run, "--checkpoint", self._ckpt_value(self.resume_ckpt) or "latest"]
-            name = f"train {self.resume_run.get()} (resumed)"
-        self.start(name, *args, stop_file=stop, on_run_dir=self.open_graphs if self.live_graphs.get() else None)
+        try:
+            args = self.build_args("train", stop_file=stop)
+        except ValueError as e:
+            self.error(str(e))
+            return
+        self.remember()
+        resumed = self.resume_run.get() not in ("", NEW_RUN)
+        name = f"train {self.resume_run.get()} (continued)" if resumed else f"train {self.game.get()}"
+        live = self.forms["train"].get().get("live_graphs")
+        self.start(name, *args, stop_file=stop, on_run_dir=self.open_graphs if live else None)
 
     def open_graphs(self, run: Path):
         from src.tools.graphs import GraphWindow
@@ -375,23 +584,34 @@ class Launcher:
         from src.config import RUNS_DIR
         if self.run.get():
             self.open_graphs(RUNS_DIR / self.run.get())
+        else:
+            self.error("No trained runs yet.")
 
     def play(self):
-        from src.config import RUNS_DIR
-        if not self.run.get():
-            self.write("No trained runs yet. Train first (a checkpoint is saved every 100k steps).\n")
+        try:
+            args = self.build_args("watch")
+        except ValueError as e:
+            self.error(str(e))
             return
+        self.remember()
         ckpt = self._ckpt_value(self.play_ckpt) or "latest"
-        self.start(f"watch {self.run.get()} @ {ckpt}", "play", "--run", RUNS_DIR / self.run.get(),
-                   "--checkpoint", ckpt, "--n-envs", self.play_envs.get(), "--speed", self.speed.get(),
-                   "--view", self.play_view.get(), "--reset-mode", self.play_reset.get(),
-                   "--record", self.play_record.get(), *self._state_args(self.play_state))
+        self.start(f"watch {self.run.get()} @ {ckpt}", *args)
 
-    def manual(self):
-        if self.game.get():
-            extra = ["--inspect"] if self.inspect.get() else []
-            self.start(f"play {self.game.get()}", "manual", "--config", self.game.get(),
-                       *self._state_args(self.state), *extra)
+    def manual(self, inspect: bool | None = None, on_exit=None, game: str | None = None):
+        """Play yourself. `game` (default: the selected one) lets the editor/wizard open their own game."""
+        from src.ui import options
+        try:
+            if game and game != self.game.get():
+                args = options.play_args(self.forms["play"].values(), game)
+            else:
+                game, args = self.game.get(), self.build_args("play")
+        except ValueError as e:
+            self.error(str(e))
+            return
+        if inspect and "--inspect" not in args:
+            args.append("--inspect")
+        self.remember()
+        self.start(f"play {game}", *args, on_exit=on_exit)
 
     def open_states(self):
         from src.config import STATES_DIR
@@ -399,15 +619,53 @@ class Launcher:
         STATES_DIR.mkdir(exist_ok=True)
         self.open_folder(STATES_DIR / game if game else STATES_DIR)
 
-    def import_roms(self):
+    # ---- ROM import -------------------------------------------------------------------------------------
+    def add_roms(self):
         from tkinter import filedialog
 
         from src.config import ROMS_DIR
         ROMS_DIR.mkdir(exist_ok=True)
-        folder = filedialog.askdirectory(title="Folder with your ROM files", initialdir=ROMS_DIR)
-        if folder:
-            self.start("import ROMs", "import", folder)
+        files = filedialog.askopenfilenames(title="Pick your ROM files (hold Ctrl to pick several)",
+                                            initialdir=ROMS_DIR, filetypes=ROM_FILETYPES, parent=self.root)
+        if files:
+            self.import_paths(list(files))
 
+    def import_paths(self, paths: list[str], on_done=None):
+        """Import ROM files/folders in a child process, then select the (first) new game."""
+        found: list[str] = []
+
+        def line(text):
+            if text.startswith("IMPORTED_GAME "):
+                found.append(text.split(" ", 1)[1].strip())
+                return False
+            return True
+
+        def done(code):
+            if found:
+                self.select_game(config_name_for(found[0], list(_values(self.game_box))) or self.game.get())
+                self.write(f"Added: {', '.join(dict.fromkeys(found))}\n")
+            elif code == 0:
+                self.error("None of those files matched a game RetroMLG knows.\n\nIt needs the exact original "
+                           "ROM dump (for example the 'World' or 'USA' release, unmodified). See the log for each "
+                           "file.")
+            if on_done:
+                on_done(found)
+
+        self.start("add ROMs", "import", *paths, on_line=line, on_exit=done)
+
+    # ---- editors ------------------------------------------------------------------------------------------
+    def open_reward_editor(self, on_saved=None):
+        from src.ui.reward_editor import RewardEditor
+        if not self.game.get():
+            self.error("Pick a game first.")
+            return None
+        return RewardEditor(self, self.game.get(), on_saved=on_saved)
+
+    def open_wizard(self):
+        from src.ui.wizard import NewGameWizard
+        return NewGameWizard(self)
+
+    # ---- misc -------------------------------------------------------------------------------------------
     def stop_all(self):
         for name, p, stop in self.procs:
             if stop is not None:
@@ -430,6 +688,7 @@ class Launcher:
             if not messagebox.askyesno("RetroMLG", "Tasks are still running. Stop them and quit?"):
                 return
             self.stop_all()
+        self.remember()
         self.root.destroy()
 
     def mainloop(self):
@@ -465,7 +724,9 @@ def main(argv: list[str] | None = None) -> None:
     elif argv and argv[0] in ("-h", "--help"):
         print(__doc__)
     else:
-        Launcher().mainloop()
+        # Files dropped onto RetroMLG.exe arrive as arguments: open the launcher and add them as ROMs.
+        drops = [a for a in argv if Path(a).exists()]
+        Launcher(import_on_start=drops or None).mainloop()
 
 
 if __name__ == "__main__":

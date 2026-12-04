@@ -195,7 +195,7 @@ def make_logger(log_dir: Path, resume_stamp: str | None) -> Logger:
     return Logger(str(log_dir), outs)
 
 
-def parse_args(argv=None):
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", help="path or name, e.g. nes/SuperMarioBros-Nes (with --resume RUN: the run's config)")
     p.add_argument("--timesteps", type=int, default=1_000_000)
@@ -229,7 +229,11 @@ def parse_args(argv=None):
     p.add_argument("--device", default="auto")
     p.add_argument("--runs-dir", default=str(RUNS_DIR))
     p.add_argument("--stop-file", default=None, help="training stops and saves when this file appears")
-    return p.parse_args(argv)
+    return p
+
+
+def parse_args(argv=None):
+    return build_parser().parse_args(argv)
 
 
 def resolve_resume(a) -> tuple[Path | None, Path | None, bool]:

@@ -1,27 +1,36 @@
 RetroMLG for Windows
 ====================
 
-Double-click RetroMLG.exe. Pick a game, then Train, Watch agent, or Play yourself.
+Double-click RetroMLG.exe. Everything is done with buttons; hover over any setting (or its (?))
+for an explanation.
 
-- Airstriker (Genesis) works out of the box: its ROM is free and included.
-- Other games need your own ROM: put the file in the roms folder, click "Import ROMs...",
-  and choose that folder. The file must be the exact dump Stable-Retro expects
-  (e.g. "Super Mario Bros. (World)" for SuperMarioBros-Nes).
-- Training output goes to runs\<game>\<time>\. "Stop all" stops training and saves the model.
-- Play yourself: F5 saves a state (states\<game>\save-01.state ...), F9 loads it back.
-  Pick a save under "Save state" to train or watch from that spot.
-- Play yourself with "RAM inspector" ticked (or F2) to find RAM addresses for a new game's
-  reward config; F8 writes the ones you found into the config.
-- Best runs are saved as MP4 (or GIF) in runs\<game>\<time>\videos\ while training and
-  watching. Change or turn it off with "Record best runs" on the Train and Watch tabs.
-  "RetroMLG.exe video-test" writes a test video if you want to check the encoder.
-- Add games by putting new config files in configs\<console>\ (see the project README).
+New game?  Click "New game wizard..." (top right). It walks you through:
+  1. Add the game: pick your ROM file (or drag it onto the window).
+  2. Where each try starts: play, press F5 at the spot, close the game.
+  3. Rewards: set them up, or skip and let the AI learn by curiosity.
+  4. Start training.
 
-Command line (same flags as the Python modules):
+The main window
+- Game: pick what to play. "Add ROMs..." adds games from ROM files or .zips; you can also drag
+  ROM files onto the window, or onto RetroMLG.exe itself. The file must be the exact original dump
+  (e.g. "Super Mario Bros. (World)").
+- Edit rewards...: what the AI gets points for and when a try ends, as a form. "Find values by
+  playing..." opens the game with the RAM inspector to find lives/score/position (F8 sends them back).
+- Start at: the game's normal start, a level, or a save state you made with F5 while playing.
+- Train tab: pick a Preset (Quick test, Normal run, Watch it learn, Overnight training) or set things
+  yourself, then Start training. "More options" has the fine-tuning settings. "Continue from" keeps
+  training an earlier run. "Save as preset..." keeps your own settings for next time.
+- Watch agent tab: pick a trained run and checkpoint, then Watch. Graphs shows reward over time.
+- Play yourself tab: play the game. F5 save state, F9 load it, F2 RAM inspector, F1 show values.
+- Stop all: stops everything; training saves the AI first.
+- RetroMLG remembers your last settings for each game (in launcher_settings.json).
+
+Where things are saved
+- Training runs: runs\<game>\<time>\ (best-run videos in its videos folder). "Open runs folder".
+- Save states: states\<game>\. Game settings and rewards: configs\<console>\<game>.json.
+
+Command line (optional): "Show command" on each tab shows the exact command a button runs, e.g.
     RetroMLG.exe train --config nes/SuperMarioBros-Nes --n-envs 8 --watch
-    RetroMLG.exe play --run runs/SuperMarioBros-Nes/<time> --speed 2
-    RetroMLG.exe manual --config genesis/Airstriker-Genesis
-    RetroMLG.exe import roms
 Output from command-line runs is appended to retromlg.log next to the exe.
 
 Keep the whole folder together: RetroMLG.exe needs the _internal folder beside it.

@@ -68,6 +68,8 @@ jobs:
           $exe = "dist\RetroMLG\RetroMLG.exe"
           & $exe video-test dist\video-test | Out-Host
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path dist\video-test\test.mp4) -or -not (Test-Path dist\video-test\test.gif)) { Get-Content dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue; throw "video-test failed" }
+          & $exe ui-test --strict-dnd | Out-Host
+          if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue; throw "ui-test failed" }
           & $exe manual --config genesis/Airstriker-Genesis --frames 30 | Out-Host
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue; throw "manual exited $LASTEXITCODE" }
           & $exe train --config genesis/Airstriker-Genesis --n-envs 2 --timesteps 1024 --n-steps 256 | Out-Host

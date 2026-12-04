@@ -1,0 +1,43 @@
+"""`RetroMLG.exe ui-test`: open the launcher, the reward editor and every wizard page, then close them.
+Checks the packaged exe has everything the windows need (Tk, drag and drop). Needs a display."""
+from __future__ import annotations
+
+import sys
+
+
+def main(argv=None):
+    from src.app import Launcher, _values
+    from src.ui.store import Store
+    import tempfile
+    from pathlib import Path
+
+    # don't touch the real launcher_settings.json
+    app = Launcher(store=Store(Path(tempfile.mkdtemp()) / "settings.json"))
+    app.root.update()
+    print(f"launcher ok, drag and drop: {'yes' if app.dnd else 'no'}, games: {len(_values(app.game_box))}")
+    for tab in ("train", "watch", "play"):
+        try:
+            print(tab, "->", " ".join(map(str, app.build_args(tab))))
+        except ValueError as e:
+            print(tab, "->", e)
+    wiz = app.open_wizard()
+    for i in range(4):
+        wiz.go(i)
+        app.root.update()
+    wiz.win.destroy()
+    print("wizard ok")
+    # editor on a game that has a config file (never creates one)
+    name = next((c for c in _values(app.game_box) if not c.startswith("retro:")), None)
+    if name:
+        app.game.set(name)
+        ed = app.open_reward_editor()
+        app.root.update()
+        print(f"reward editor ok: {len(ed.raw['ram']['vars'])} values, {len(ed.raw['reward']['rules'])} rewards")
+        ed.win.destroy()
+    app.root.destroy()
+    if argv and "--strict-dnd" in argv and not app.dnd:
+        sys.exit("drag and drop missing")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

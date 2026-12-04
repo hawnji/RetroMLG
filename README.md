@@ -15,13 +15,25 @@ pytest -q          # runs fully without any ROM (uses Airstriker, a free ROM bun
 ## Windows app (no Python needed)
 
 Download `RetroMLG-windows.zip` from the latest **windows-exe** workflow run (Actions tab → run → Artifacts),
-or from a GitHub Release, unzip it anywhere, and double-click `RetroMLG.exe`. The launcher has Train /
-Watch agent / Play yourself tabs, an Import ROMs button and a Stop button (training saves its model first).
-**Start from** on the Train tab continues a saved run from any checkpoint, **Checkpoint** on the Watch tab picks
-which saved model to watch, **Save state** starts at a level or your own F5 save, and **Graphs** (or *Open live graphs* when training) shows reward over time.
+or from a GitHub Release, unzip it anywhere, and double-click `RetroMLG.exe`. From source, `python -m src.app`
+opens the same launcher. Everything works from buttons; hover over any setting for help.
+
+- **New game wizard...**: add a ROM, make a starting save state, set up rewards (or skip and use curiosity),
+  start training.
+- **Add ROMs...** (or drag ROM files / zips onto the window or onto `RetroMLG.exe`): imports them and says per
+  file whether it matched.
+- **Edit rewards...**: a form for the game's config: RAM values (with *Find values by playing...*, which opens
+  the RAM inspector), reward rules in plain words ("When lives goes down: -25 points"), end-of-try conditions,
+  curiosity. Saves `configs/<console>/<Game>.json` (keeps a `.bak` of the original).
+- **Train / Watch agent / Play yourself** tabs expose every command-line option, with built-in presets
+  (*Quick test*, *Normal run*, *Watch it learn*, *Overnight training*; *Watch best*, *Fast replay*...) and
+  *Save as preset...* for your own. Rarely-needed options sit under *More options*. *Show command* shows the
+  exact command a button runs.
+- Settings are remembered per game in `launcher_settings.json` (gitignored).
+
 `configs/`, `roms/`, `runs/` and `states/` sit next to the exe. The same commands work from a terminal:
-`RetroMLG.exe train --config nes/SuperMarioBros-Nes --n-envs 8 --watch` (also `play`, `manual`, `import`, `graphs`).
-From source, `python -m src.app` opens the same launcher.
+`RetroMLG.exe train --config nes/SuperMarioBros-Nes --n-envs 8 --watch` (also `play`, `manual`, `import`,
+`graphs`, and `ui-test`, which opens every launcher window once as a smoke test).
 
 Stable-Retro has no Windows wheels, so CI cross-compiles one with MinGW
 (`packaging/build_stable_retro_wheel.sh`), then `packaging/build_windows.ps1` runs PyInstaller with CPU-only
@@ -29,7 +41,8 @@ PyTorch. Push a `v*` tag to attach the zip to a release.
 
 ## ROMs
 
-ROMs aren't included. Put your own legally-owned ROM files in `roms/` and import them:
+ROMs aren't included. In the launcher click **Add ROMs...** (or drag files onto it). From a terminal, files or
+folders both work:
 
 ```bash
 python -m src.tools.import_roms roms/
