@@ -50,6 +50,17 @@ def list_runs() -> list[str]:
     return [d.relative_to(RUNS_DIR).as_posix() for d in runs]
 
 
+VIEW_CHOICES = {
+    "grid": "Grid: all instances the same size",
+    "spotlight": "Spotlight: best running instance large",
+    "solo": "Solo: only the best running instance",
+}
+RESET_CHOICES = {
+    "continuous": "Continuous: each restarts as soon as it fails",
+    "sync": "Sync: all play until they fail, then restart together",
+}
+
+
 class Launcher:
     def __init__(self):
         import tkinter as tk
@@ -83,9 +94,13 @@ class Launcher:
         self.watch = tk.BooleanVar(value=True)
         self._row(t, 0, "Parallel emulators", ttk.Spinbox(t, from_=1, to=16, textvariable=self.n_envs, width=6))
         self._row(t, 1, "Timesteps", ttk.Entry(t, textvariable=self.timesteps, width=12))
-        ttk.Checkbutton(t, text="Show live tiled view (SPACE pause, H hide)", variable=self.watch).grid(
+        ttk.Checkbutton(t, text="Show live view (SPACE pause, H hide, V change view)", variable=self.watch).grid(
             row=2, column=0, columnspan=2, sticky="w", pady=2)
-        ttk.Button(t, text="Start training", command=self.train).grid(row=3, column=0, sticky="w", pady=6)
+        self.view = tk.StringVar(value="grid")
+        self.reset_mode = tk.StringVar(value="continuous")
+        self._row(t, 3, "View", self._choice(t, self.view, VIEW_CHOICES))
+        self._row(t, 4, "Restart", self._choice(t, self.reset_mode, RESET_CHOICES))
+        ttk.Button(t, text="Start training", command=self.train).grid(row=5, column=0, sticky="w", pady=6)
 
         # Watch
         w = ttk.Frame(tabs, padding=8)
@@ -98,7 +113,11 @@ class Launcher:
         self._row(w, 1, "Instances", ttk.Spinbox(w, from_=1, to=16, textvariable=self.play_envs, width=6))
         self._row(w, 2, "Speed (0 = max)", ttk.Combobox(w, textvariable=self.speed, width=6,
                                                        values=["0.5", "1", "2", "4", "8", "16", "0"]))
-        ttk.Button(w, text="Watch", command=self.play).grid(row=3, column=0, sticky="w", pady=6)
+        self.play_view = tk.StringVar(value="spotlight")
+        self.play_reset = tk.StringVar(value="continuous")
+        self._row(w, 3, "View", self._choice(w, self.play_view, VIEW_CHOICES))
+        self._row(w, 4, "Restart", self._choice(w, self.play_reset, RESET_CHOICES))
+        ttk.Button(w, text="Watch", command=self.play).grid(row=5, column=0, sticky="w", pady=6)
 
         # Manual
         m = ttk.Frame(tabs, padding=8)
@@ -123,6 +142,15 @@ class Launcher:
         self.refresh()
         self.write("Pick a game and start. Your ROMs go in the roms folder, then click Import ROMs.\n")
         root.after(500, self.poll)
+
+    def _choice(self, parent, var, choices: dict):
+        """Combobox showing friendly labels for CLI values; `var` holds the CLI value."""
+        shown = self.tk.StringVar(value=choices[var.get()])
+        box = self.ttk.Combobox(parent, textvariable=shown, values=list(choices.values()),
+                                state="readonly", width=44)
+        rev = {v: k for k, v in choices.items()}
+        box.bind("<<ComboboxSelected>>", lambda _e: var.set(rev[shown.get()]))
+        return box
 
     def _row(self, parent, row, label, widget):
         self.ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
@@ -171,7 +199,8 @@ class Launcher:
         stop = Path(tempfile.gettempdir()) / f"retromlg-stop-{os.getpid()}-{len(self.procs)}"
         stop.unlink(missing_ok=True)
         args = ["train", "--config", self.game.get(), "--n-envs", self.n_envs.get(),
-                "--timesteps", self.timesteps.get().replace(",", "").replace("_", ""), "--stop-file", stop]
+                "--timesteps", self.timesteps.get().replace(",", "").replace("_", ""), "--stop-file", stop,
+                "--view", self.view.get(), "--reset-mode", self.reset_mode.get()]
         if self.watch.get():
             args.append("--watch")
         self.start(f"train {self.game.get()}", *args, stop_file=stop)
@@ -182,7 +211,8 @@ class Launcher:
             self.write("No trained runs yet. Train first (a checkpoint is saved every 100k steps).\n")
             return
         self.start(f"watch {self.run.get()}", "play", "--run", RUNS_DIR / self.run.get(),
-                   "--n-envs", self.play_envs.get(), "--speed", self.speed.get())
+                   "--n-envs", self.play_envs.get(), "--speed", self.speed.get(),
+                   "--view", self.play_view.get(), "--reset-mode", self.play_reset.get())
 
     def manual(self):
         if self.game.get():

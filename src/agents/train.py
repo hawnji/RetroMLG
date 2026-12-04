@@ -4,7 +4,12 @@
     python -m src.agents.train --config genesis/Airstriker-Genesis --timesteps 2000   # no ROM needed
 
 Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, checkpoints/, final_model.zip}
-Watch window keys: SPACE pause training, H hide screens (full speed), ESC close window (training continues).
+    python -m src.agents.train --config ... --watch --view spotlight --reset-mode sync
+
+Watch window keys: SPACE pause training, H hide screens (full speed), V cycle grid/spotlight/solo,
+ESC close window (training continues).
+--reset-mode sync: finished instances wait (greyed out) until all have finished, then all restart.
+Their idle steps are left out of PPO updates, so training data stays clean.
 """
 from __future__ import annotations
 
@@ -20,6 +25,9 @@ from stable_baselines3.common.callbacks import BaseCallback, CallbackList, Check
 from stable_baselines3.common.logger import configure
 
 from src.config import RUNS_DIR, game_slug, load_config
+from src.manual.viewer import VIEWS
+from src.agents.masked_buffer import FrozenMaskCallback, MaskedRolloutBuffer
+from src.env.sync import RESET_MODES
 from src.env.vec import MAX_ENVS, make_vec_env
 
 PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=4,
@@ -29,25 +37,30 @@ PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=
 class WatchCallback(BaseCallback):
     """Tiled live view of every training env, redrawn at most `fps` times a second."""
 
-    def __init__(self, n_envs: int, fps: float, title: str):
+    def __init__(self, n_envs: int, fps: float, title: str, view: str = "grid"):
         super().__init__()
-        self.n_envs, self.fps, self.title = n_envs, fps, title
+        self.n_envs, self.fps, self.title, self.view = n_envs, fps, title, view
         self.viewer = None
         self.ep_ret = np.zeros(n_envs)
         self.last_ret = [None] * n_envs
+        self.held = np.zeros(n_envs, dtype=bool)
+        self.focus = 0
         self.t0 = time.perf_counter()
 
     def _on_training_start(self) -> None:
         from src.manual.viewer import GridViewer, RateLimiter
         frames = self.training_env.env_method("render")
-        self.viewer = GridViewer(self.n_envs, frames[0].shape, self.title)
+        self.viewer = GridViewer(self.n_envs, frames[0].shape, self.title, view=self.view)
         self.limiter = RateLimiter(self.fps)
 
     def _on_step(self) -> bool:
+        from src.manual.viewer import pick_best
         self.ep_ret += self.locals["rewards"]
         for i, d in enumerate(self.locals["dones"]):
             if d:
                 self.last_ret[i], self.ep_ret[i] = self.ep_ret[i], 0.0
+        self.held = np.array([info.get("held", False) for info in self.locals["infos"]])
+        self.focus = pick_best(self.ep_ret, ~self.held, self.focus)
         if self.viewer is None or self.viewer.closed:
             return True
         self.viewer.poll()
@@ -57,10 +70,13 @@ class WatchCallback(BaseCallback):
             self.viewer.poll()
         if self.limiter.ready():
             frames = [] if self.viewer.hidden else self.training_env.env_method("render")
-            labels = [f"#{i} R {self.ep_ret[i]:.1f}" + (f" (last {self.last_ret[i]:.1f})"
+            labels = [f"#{i} DONE R {self.last_ret[i]:.1f}" if self.held[i] else
+                      f"#{i} R {self.ep_ret[i]:.1f}" + (f" (last {self.last_ret[i]:.1f})"
                       if self.last_ret[i] is not None else "") for i in range(self.n_envs)]
             sps = self.num_timesteps / max(1e-6, time.perf_counter() - self.t0)
-            self.viewer.show(frames, labels, status=f"steps {self.num_timesteps:,}  {sps:,.0f} steps/s")
+            waiting = f"  waiting {self.held.sum()}/{self.n_envs}" if self.held.any() else ""
+            self.viewer.show(frames, labels, status=f"steps {self.num_timesteps:,}  {sps:,.0f} steps/s{waiting}",
+                             focus=self.focus, dim=list(self.held))
             if self.viewer.closed:
                 self.viewer.close()
         return True
@@ -92,6 +108,11 @@ def parse_args(argv=None):
     p.add_argument("--frame-skip", type=int, default=None,
                    help="frames per agent action (higher = faster emulation, coarser control)")
     p.add_argument("--watch", action="store_true", help="show all envs live in a tiled window")
+    p.add_argument("--view", choices=VIEWS, default="grid",
+                   help="watch layout: grid, spotlight (best instance large) or solo (best only); V cycles")
+    p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
+                   help="continuous: each instance restarts when it fails; sync: all play until they fail, "
+                        "then restart together")
     p.add_argument("--watch-fps", type=float, default=30, help="window redraws per second while watching")
     p.add_argument("--n-steps", type=int, default=None, help="PPO rollout length per env (overrides config)")
     p.add_argument("--checkpoint-every", type=int, default=100_000, help="timesteps between checkpoints")
@@ -116,15 +137,16 @@ def main(argv=None) -> Path:
     (run_dir / "args.json").write_text(json.dumps(vars(a), indent=2))
     print(f"run dir: {run_dir}")
 
-    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"))
+    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"), reset_mode=a.reset_mode)
     hp = {**PPO_DEFAULTS, **cfg.get("train", {})}
     if a.n_steps:
         hp["n_steps"] = a.n_steps
     hp["batch_size"] = min(hp["batch_size"], hp["n_steps"] * a.n_envs)
     if a.resume:
-        model = PPO.load(a.resume, env=env, device=a.device)
+        model = PPO.load(a.resume, env=env, device=a.device, rollout_buffer_class=MaskedRolloutBuffer)
     else:
-        model = PPO("CnnPolicy", env, seed=a.seed, device=a.device, verbose=0, **hp)
+        model = PPO("CnnPolicy", env, seed=a.seed, device=a.device, verbose=0,
+                    rollout_buffer_class=MaskedRolloutBuffer, **hp)
 
     fmts = ["stdout", "csv"]
     try:
@@ -135,10 +157,12 @@ def main(argv=None) -> Path:
     model.set_logger(configure(str(run_dir / "logs"), fmts))
 
     callbacks = [CheckpointCallback(max(1, a.checkpoint_every // a.n_envs), str(run_dir / "checkpoints"), "ppo")]
+    if a.reset_mode == "sync":
+        callbacks.append(FrozenMaskCallback())
     if a.stop_file:
         callbacks.append(StopFileCallback(a.stop_file))
     if a.watch:
-        callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}"))
+        callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}", a.view))
     try:
         model.learn(a.timesteps, callback=CallbackList(callbacks), reset_num_timesteps=not a.resume)
     except KeyboardInterrupt:

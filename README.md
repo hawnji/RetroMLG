@@ -47,7 +47,9 @@ python -m src.agents.train --config genesis/Airstriker-Genesis --n-envs 4 --time
 ```
 
 - `--n-envs 1..16` parallel emulators (one process each). More envs = more steps/second, up to your CPU core count.
-- `--watch` shows every env tiled in one window. Keys: `SPACE` pause, `H` hide screens (full speed), `ESC` close the window (training keeps going).
+- `--watch` shows every env tiled in one window. Keys: `SPACE` pause, `H` hide screens (full speed), `V` cycle views, `ESC` close the window (training keeps going).
+- `--view grid|spotlight|solo`: `spotlight` shows the best running instance (highest score this episode) large with the rest small beside it; `solo` shows only that one.
+- `--reset-mode continuous|sync`: `continuous` (default) restarts each instance as soon as it fails. `sync` lets every instance play until it fails (finished ones wait, greyed out), then restarts them all together. Waiting instances' idle steps are dropped from the PPO update (logged as `rollout/trained_fraction`), so sync mode doesn't pollute training, but it does spend some steps idle.
 - Training always runs as fast as the CPU allows; `--watch-fps` only caps redraws. `--frame-skip N` makes each agent action cover more frames.
 - `--resume runs/.../final_model.zip` continues a run. Ctrl+C saves and exits.
 
@@ -60,7 +62,8 @@ Outputs go to `runs/<game>/<timestamp>/`: `config.json` (snapshot), `args.json`,
 python -m src.agents.play --run runs/SuperMarioBros-Nes/<timestamp> --n-envs 4 --speed 2
 ```
 
-`--speed 1` is real time, `0` uncapped. In the window: `+`/`-` change speed, `0` uncapped, `SPACE` pause.
+`--speed 1` is real time, `0` uncapped. In the window: `+`/`-` change speed, `0` uncapped, `SPACE` pause, `V` cycle views.
+`--view` and `--reset-mode` work as in training (e.g. `--n-envs 9 --view spotlight --reset-mode sync`).
 
 ## Manual mode
 

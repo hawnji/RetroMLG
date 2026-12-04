@@ -1,4 +1,10 @@
-"""pygame window that tiles 1..16 emulator screens in a grid. Shared by manual, play and train --watch."""
+"""pygame window that tiles 1..16 emulator screens. Shared by manual, play and train --watch.
+
+Views (V cycles them while running):
+  grid       every instance the same size
+  spotlight  the best running instance large, the rest small beside it
+  solo       only the best running instance
+"""
 from __future__ import annotations
 
 import math
@@ -11,27 +17,78 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
 MAX_W, MAX_H = 1600, 960
+VIEWS = ("grid", "spotlight", "solo")
+
+
+def pick_best(returns, active=None, current: int | None = None) -> int:
+    """Index of the best running instance: highest current episode return among active ones.
+    Keeps `current` on ties so the spotlight doesn't flicker between equal instances."""
+    r = np.asarray(returns, dtype=float)
+    ok = np.ones(len(r), bool) if active is None else np.asarray(active, bool)
+    if not ok.any():
+        ok = np.ones(len(r), bool)
+    r = np.where(ok, r, -np.inf)
+    best = int(np.argmax(r))
+    if current is not None and 0 <= current < len(r) and ok[current] and r[current] >= r[best]:
+        return current
+    return best
 
 
 class GridViewer:
     def __init__(self, n: int, frame_shape: tuple[int, int], title: str = "RetroMLG",
-                 scale: float | None = None):
+                 scale: float | None = None, view: str = "grid"):
         pygame.init()
+        if view not in VIEWS:
+            raise ValueError(f"view must be one of {VIEWS}")
         self.n = n
-        self.cols = math.ceil(math.sqrt(n))
-        self.rows = math.ceil(n / self.cols)
-        fh, fw = frame_shape[:2]
-        if scale is None:  # fit the grid on screen, up to 3x for a single instance
-            scale = min(3.0, MAX_W / (fw * self.cols), MAX_H / (fh * self.rows))
-        self.tile = (max(1, int(fw * scale)), max(1, int(fh * scale)))
-        self.screen = pygame.display.set_mode((self.tile[0] * self.cols, self.tile[1] * self.rows))
+        self.frame_wh = (frame_shape[1], frame_shape[0])
+        self.scale = scale
         self.title = title
         pygame.display.set_caption(title)
-        self.font = pygame.font.Font(None, max(14, self.tile[1] // 12))
         self.clock = pygame.time.Clock()
         self.closed = False
         self.paused = False
         self.hidden = False  # 'H' stops drawing (max training speed) but keeps the window responsive
+        self.focus = 0       # instance shown large in spotlight/solo views
+        self.set_view(view)
+
+    def set_view(self, view: str) -> None:
+        """Lay out the window for `view`; rects[i] is where instance i is drawn (None = not shown)."""
+        self.view = view
+        fw, fh = self.frame_wh
+        n = self.n if view == "grid" else 1
+        cols = math.ceil(math.sqrt(n))
+        rows = math.ceil(n / cols)
+        scale = self.scale or min(3.0, MAX_W / (fw * cols), MAX_H / (fh * rows))
+        tile = (max(1, int(fw * scale)), max(1, int(fh * scale)))
+        win = [tile[0] * cols, tile[1] * rows]
+        self.cells = [(i % cols * tile[0], i // cols * tile[1], *tile) for i in range(n)]
+        if view == "spotlight" and self.n > 1:
+            # Big tile on the left, the other n-1 in a column strip (2 columns past 4) on the right.
+            k = self.n - 1
+            scols = 1 if k <= 4 else 2
+            srows = math.ceil(k / scols)
+            big = (self.scale or min(3.0, MAX_W * 0.75 / fw, MAX_H / fh))
+            bw, bh = int(fw * big), int(fh * big)
+            ss = min(big / 2, bh / (srows * fh), (MAX_W - bw) / (scols * fw))
+            sw, sh = max(1, int(fw * ss)), max(1, int(fh * ss))
+            self.cells = [(0, 0, bw, bh)] + [(bw + j % scols * sw, j // scols * sh, sw, sh) for j in range(k)]
+            win = [bw + scols * sw, bh]
+        self.screen = pygame.display.set_mode(tuple(win))
+        self.font = pygame.font.Font(None, max(14, self.cells[-1][3] // 10))
+        self.big_font = pygame.font.Font(None, max(16, self.cells[0][3] // 14))
+
+    def _rects(self) -> list:
+        """Screen rect per instance index for the current view and focus."""
+        if self.view == "grid":
+            return list(self.cells)
+        rects = [None] * self.n
+        rects[self.focus] = self.cells[0]
+        if self.view == "spotlight":
+            others = [i for i in range(self.n) if i != self.focus]
+            for i, cell in zip(others, self.cells[1:]):
+                rects[i] = cell
+        return rects
 
     def poll(self) -> list:
         """Handle window events. Returns the events so callers can read their own keys."""
@@ -43,24 +100,46 @@ class GridViewer:
                 self.paused = not self.paused
             elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_h:
                 self.hidden = not self.hidden
+            elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_v and self.n > 1:
+                self.set_view(VIEWS[(VIEWS.index(self.view) + 1) % len(VIEWS)])
         return events
 
-    def show(self, frames: list[np.ndarray], labels: list[str] | None = None, status: str = "") -> None:
+    def show(self, frames: list[np.ndarray], labels: list[str] | None = None, status: str = "",
+             focus: int | None = None, dim: list[bool] | None = None) -> None:
+        """Draw frames. `focus` = instance for the big tile (spotlight/solo); `dim[i]` greys out
+        instance i (e.g. finished and waiting in sync mode)."""
+        if focus is not None and 0 <= focus < self.n:
+            self.focus = focus
         if self.hidden:
             self.screen.fill((0, 0, 0))
             self._text("drawing paused (H) - running at full speed", (8, 8))
-        else:
-            for i, f in enumerate(frames[: self.n]):
-                surf = pygame.surfarray.make_surface(np.ascontiguousarray(f.swapaxes(0, 1)))
-                x, y = (i % self.cols) * self.tile[0], (i // self.cols) * self.tile[1]
-                self.screen.blit(pygame.transform.scale(surf, self.tile), (x, y))
-                if labels and i < len(labels) and labels[i]:
-                    self._text(labels[i], (x + 4, y + self.tile[1] - self.font.get_height() - 4))
+        elif frames:
+            if self.view != "grid":
+                self.screen.fill((0, 0, 0))
+            for i, rect in enumerate(self._rects()):
+                if rect is None or i >= len(frames):
+                    continue
+                x, y, w, h = rect
+                surf = pygame.surfarray.make_surface(np.ascontiguousarray(frames[i].swapaxes(0, 1)))
+                self.screen.blit(pygame.transform.scale(surf, (w, h)), (x, y))
+                if dim and i < len(dim) and dim[i]:
+                    shade = pygame.Surface((w, h))
+                    shade.set_alpha(140)
+                    self.screen.blit(shade, (x, y))
+                big = self.view != "grid" and i == self.focus
+                if big:
+                    pygame.draw.rect(self.screen, (255, 215, 0), (x, y, w, h), 3)
+                text = (labels[i] if labels and i < len(labels) else "") or ""
+                if big and self.n > 1:
+                    text = f"BEST  {text}"
+                if text:
+                    font = self.big_font if big else self.font
+                    self._text(text, (x + 4, y + h - font.get_height() - 4), font)
         pygame.display.set_caption(f"{self.title}  {status}".strip())
         pygame.display.flip()
 
-    def _text(self, s: str, pos) -> None:
-        img = self.font.render(s, True, (255, 255, 0))
+    def _text(self, s: str, pos, font=None) -> None:
+        img = (font or self.font).render(s, True, (255, 255, 0))
         bg = pygame.Surface((img.get_width() + 4, img.get_height() + 2))
         bg.set_alpha(150)
         self.screen.blit(bg, (pos[0] - 2, pos[1] - 1))
