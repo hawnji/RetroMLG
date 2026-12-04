@@ -5,6 +5,8 @@
 
     python -m src.agents.play --run ... --n-envs 9 --view spotlight --reset-mode sync
 
+    python -m src.agents.play --run ... --state Level2-1    # watch it try a different start
+
 Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo, ESC quit.
 """
 from __future__ import annotations
@@ -46,12 +48,17 @@ def main(argv=None) -> list[float]:
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
+    p.add_argument("--state", default=None,
+                   help="start every episode from this save state (overrides the config's 'state'); "
+                        "comma-separate several to pick one at random per episode")
     p.add_argument("--stochastic", action="store_true", help="sample actions instead of argmax")
     p.add_argument("--max-steps", type=int, default=0, help="stop after N steps (for tests)")
     a = p.parse_args(argv)
 
     run = Path(a.run) if a.run else None
     cfg = load_config(a.config or (run / "config.json"))
+    if a.state:
+        cfg["state"] = a.state
     model = PPO.load(a.model or find_model(run), device="cpu")
     env = make_vec_env(cfg, a.n_envs, reset_mode=a.reset_mode)
     obs = env.reset()

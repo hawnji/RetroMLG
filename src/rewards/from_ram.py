@@ -71,9 +71,14 @@ class RamReward:
         self.done_rules = cfg["done"]["any"]
         self.prev: dict[str, float] | None = None
 
-    def read_all(self, ram: np.ndarray, info: Mapping | None = None) -> dict[str, float]:
+    def view(self, ram: np.ndarray) -> np.ndarray:
+        """RAM with the config's addressing applied (byteswap16 undoes Genesis word swapping)."""
         if self.ram_cfg.get("byteswap16"):
             ram = ram.reshape(-1, 2)[:, ::-1].reshape(-1)
+        return ram
+
+    def read_all(self, ram: np.ndarray, info: Mapping | None = None) -> dict[str, float]:
+        ram = self.view(ram)
         vals = {k: read_var(ram, s, info) for k, s in self.ram_cfg["vars"].items()}
         for name, terms in self.ram_cfg.get("derived", {}).items():
             vals[name] = sum(vals[t] * w for t, w in terms.items())

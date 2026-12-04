@@ -28,11 +28,11 @@ def _retro():
 
 
 class RetroBackend(Backend):
-    def __init__(self, game: str, state: str | None = None):
+    def __init__(self, game: str, state=None):
+        """`state`: None (game's default start), a name/path, or a list to pick from at random per reset."""
+        from .states import as_list, find_state, read_state
         retro = _retro()
         kwargs = {"use_restricted_actions": retro.Actions.ALL, "render_mode": None}
-        if state:
-            kwargs["state"] = state
         try:
             self.env = retro.make(game, **kwargs)
         except FileNotFoundError as e:  # ROM not imported
@@ -41,11 +41,28 @@ class RetroBackend(Backend):
                 f"    python -m src.tools.import_roms roms/\n({e})"
             ) from e
         self.buttons = [b if b is not None else f"_{i}" for i, b in enumerate(self.env.buttons)]
+        self.game = game
+        self.start_states = [read_state(find_state(game, n)) for n in as_list(state)]
         self._frame: np.ndarray | None = None
         self._info: dict = {}
 
-    def reset(self) -> None:
+    def reset(self, rng: np.random.Generator | None = None) -> None:
+        if self.start_states:
+            i = (rng or np.random.default_rng()).integers(len(self.start_states))
+            self.env.initial_state = self.start_states[i]
         self._frame, self._info = self.env.reset()
+
+    def save_state(self) -> bytes:
+        return self.env.em.get_state()
+
+    def load_state(self, data: bytes) -> None:
+        e = self.env
+        e.em.set_state(data)
+        e.em.set_button_mask(np.zeros([e.num_buttons], np.uint8), 0)
+        e.em.step()  # one frame so screen and RAM reflect the loaded state (as RetroEnv.reset does)
+        e.data.reset()
+        e.data.update_ram()
+        self._frame, self._info = e.get_screen(), dict(e.data.lookup_all())
 
     def step(self, buttons: np.ndarray) -> None:
         self._frame, _r, _term, _trunc, self._info = self.env.step(buttons)

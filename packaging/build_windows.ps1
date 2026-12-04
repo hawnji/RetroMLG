@@ -15,7 +15,7 @@ if ($LASTEXITCODE -ne 0) { throw "pyinstaller failed" }
 
 $app = "dist\RetroMLG"
 Copy-Item -Recurse -Force configs "$app\configs"
-New-Item -ItemType Directory -Force "$app\roms", "$app\runs" | Out-Null
+New-Item -ItemType Directory -Force "$app\roms", "$app\runs", "$app\states" | Out-Null
 Copy-Item packaging\README-windows.txt "$app\README.txt"
 Compress-Archive -Force -Path $app -DestinationPath dist\RetroMLG-windows.zip
 Get-Item dist\RetroMLG-windows.zip | Select-Object Name, @{n="MB"; e={[math]::Round($_.Length / 1MB)}}

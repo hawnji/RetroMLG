@@ -5,6 +5,8 @@
 
 Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, checkpoints/, final_model.zip}
     python -m src.agents.train --config ... --watch --view spotlight --reset-mode sync
+    python -m src.agents.train --config ... --state save-03          # start at your F5 save state
+    python -m src.agents.train --config ... --state save-01,save-02  # random one per episode
 
 Watch window keys: SPACE pause training, H hide screens (full speed), V cycle grid/spotlight/solo,
 ESC close window (training continues).
@@ -27,6 +29,7 @@ from stable_baselines3.common.logger import configure
 from src.config import RUNS_DIR, game_slug, load_config
 from src.manual.viewer import VIEWS
 from src.agents.masked_buffer import FrozenMaskCallback, MaskedRolloutBuffer
+from src.env.states import as_list
 from src.env.sync import RESET_MODES
 from src.env.vec import MAX_ENVS, make_vec_env
 
@@ -100,6 +103,29 @@ class StopFileCallback(BaseCallback):
         return False
 
 
+def _keep_states(cfg: dict, run_dir: Path) -> None:
+    """Copy the run's own start states into the run dir and point the saved config at the copies, so
+    the run can be watched later even if states/ changes. Built-in states stay as names."""
+    import shutil
+
+    from src.env.states import find_state, game_dir
+    names = as_list(cfg.get("state"))
+    if not names:
+        return
+    kept = []
+    for n in names:
+        src = find_state(cfg["game"], n)  # fails early with the list of available states
+        if src.parent == game_dir(cfg["game"]) or Path(n).suffix == ".state":
+            dst = run_dir / "states" / src.name
+            dst.parent.mkdir(exist_ok=True)
+            shutil.copyfile(src, dst)
+            kept.append(str(dst))
+        else:
+            kept.append(n)
+    cfg["state"] = kept if len(kept) > 1 else kept[0]
+    print(f"start state(s): {', '.join(names)}")
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", required=True, help="path or name, e.g. nes/SuperMarioBros-Nes")
@@ -113,6 +139,9 @@ def parse_args(argv=None):
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
+    p.add_argument("--state", default=None,
+                   help="start every episode from this save state (overrides the config's 'state'); "
+                        "comma-separate several to pick one at random per episode")
     p.add_argument("--watch-fps", type=float, default=30, help="window redraws per second while watching")
     p.add_argument("--n-steps", type=int, default=None, help="PPO rollout length per env (overrides config)")
     p.add_argument("--checkpoint-every", type=int, default=100_000, help="timesteps between checkpoints")
@@ -129,10 +158,13 @@ def main(argv=None) -> Path:
     cfg = load_config(a.config)
     if a.frame_skip:
         cfg["frame_skip"] = a.frame_skip
+    if a.state:
+        cfg["state"] = as_list(a.state)
     slug = game_slug(cfg)
     run_dir = Path(a.runs_dir) / slug / datetime.now().strftime("%Y%m%d-%H%M%S")
     for sub in ("monitor", "logs", "checkpoints"):
         (run_dir / sub).mkdir(parents=True, exist_ok=True)
+    _keep_states(cfg, run_dir)
     (run_dir / "config.json").write_text(json.dumps({k: v for k, v in cfg.items() if k != "_path"}, indent=2))
     (run_dir / "args.json").write_text(json.dumps(vars(a), indent=2))
     print(f"run dir: {run_dir}")

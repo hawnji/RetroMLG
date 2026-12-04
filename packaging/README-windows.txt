@@ -8,6 +8,10 @@ Double-click RetroMLG.exe. Pick a game, then Train, Watch agent, or Play yoursel
   and choose that folder. The file must be the exact dump Stable-Retro expects
   (e.g. "Super Mario Bros. (World)" for SuperMarioBros-Nes).
 - Training output goes to runs\<game>\<time>\. "Stop all" stops training and saves the model.
+- Play yourself: F5 saves a state (states\<game>\save-01.state ...), F9 loads it back.
+  Pick a save under "Start from" to train or watch from that spot.
+- Play yourself with "RAM inspector" ticked (or F2) to find RAM addresses for a new game's
+  reward config; F8 writes the ones you found into the config.
 - Add games by putting new config files in configs\<console>\ (see the project README).
 
 Command line (same flags as the Python modules):

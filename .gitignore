@@ -6,3 +6,5 @@ runs/*
 !runs/.gitkeep
 roms/*
 !roms/.gitkeep
+states/*
+!states/.gitkeep

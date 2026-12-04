@@ -50,7 +50,14 @@ class GridViewer:
         self.paused = False
         self.hidden = False  # 'H' stops drawing (max training speed) but keeps the window responsive
         self.focus = 0       # instance shown large in spotlight/solo views
+        self.panel_w = 0     # width of a text side panel on the right (RAM inspector), 0 = none
+        self.keys_enabled = True  # False while a text prompt has the keyboard (SPACE/H/V/ESC ignored)
         self.set_view(view)
+
+    def set_panel(self, width: int) -> None:
+        if width != self.panel_w:
+            self.panel_w = width
+            self.set_view(self.view)
 
     def set_view(self, view: str) -> None:
         """Lay out the window for `view`; rects[i] is where instance i is drawn (None = not shown)."""
@@ -74,7 +81,11 @@ class GridViewer:
             sw, sh = max(1, int(fw * ss)), max(1, int(fh * ss))
             self.cells = [(0, 0, bw, bh)] + [(bw + j % scols * sw, j // scols * sh, sw, sh) for j in range(k)]
             win = [bw + scols * sw, bh]
+        self.game_w = win[0]
+        if self.panel_w:
+            win = [win[0] + self.panel_w, max(win[1], 560)]
         self.screen = pygame.display.set_mode(tuple(win))
+        self.panel_font = pygame.font.SysFont("consolas,dejavusansmono,menlo,couriernew,monospace", 15)
         self.font = pygame.font.Font(None, max(14, self.cells[-1][3] // 10))
         self.big_font = pygame.font.Font(None, max(16, self.cells[0][3] // 14))
 
@@ -94,7 +105,11 @@ class GridViewer:
         """Handle window events. Returns the events so callers can read their own keys."""
         events = pygame.event.get()
         for ev in events:
-            if ev.type == pygame.QUIT or (ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE):
+            if ev.type == pygame.QUIT:
+                self.closed = True
+            elif not self.keys_enabled:
+                continue
+            elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
                 self.closed = True
             elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_SPACE:
                 self.paused = not self.paused
@@ -105,9 +120,9 @@ class GridViewer:
         return events
 
     def show(self, frames: list[np.ndarray], labels: list[str] | None = None, status: str = "",
-             focus: int | None = None, dim: list[bool] | None = None) -> None:
+             focus: int | None = None, dim: list[bool] | None = None, panel: list | None = None) -> None:
         """Draw frames. `focus` = instance for the big tile (spotlight/solo); `dim[i]` greys out
-        instance i (e.g. finished and waiting in sync mode)."""
+        instance i (e.g. finished and waiting in sync mode); `panel` = (text, rgb) lines for the side panel."""
         if focus is not None and 0 <= focus < self.n:
             self.focus = focus
         if self.hidden:
@@ -135,6 +150,14 @@ class GridViewer:
                 if text:
                     font = self.big_font if big else self.font
                     self._text(text, (x + 4, y + h - font.get_height() - 4), font)
+        if self.panel_w:
+            x0 = self.game_w
+            self.screen.fill((18, 18, 24), (x0, 0, self.panel_w, self.screen.get_height()))
+            y = 6
+            for text, color in panel or []:
+                if text:
+                    self.screen.blit(self.panel_font.render(text, True, color), (x0 + 8, y))
+                y += self.panel_font.get_linesize()
         pygame.display.set_caption(f"{self.title}  {status}".strip())
         pygame.display.flip()
 
