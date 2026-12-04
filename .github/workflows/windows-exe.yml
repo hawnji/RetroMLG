@@ -54,6 +54,13 @@ jobs:
         with:
           name: stable-retro-win-wheel
           path: dist-wheels
+      - name: Stamp version (shown in the launcher and Help > About)
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "" }
+          $date = Get-Date -Format yyyy-MM-dd
+          Set-Content -Encoding utf8 src/_build.py "TAG = `"$tag`"`nCOMMIT = `"${{ github.sha }}`"`nDATE = `"$date`"`n"
+          Get-Content src/_build.py
       - name: Build exe
         run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1
       - name: Tests on Windows (source)

@@ -3,6 +3,10 @@ RetroMLG for Windows
 
 Double-click RetroMLG.exe. Everything is done with buttons; hover over any setting (or its (?))
 for an explanation.
+The first time, a welcome screen explains the buttons and offers the New game wizard or a free
+demo game. "Help (F1)" (bottom row) lists every hotkey and shows the version number; mention it
+when you report a problem. If something goes wrong, a popup says what happened and how to fix it
+("Copy details" copies the technical part).
 
 New game?  Click "New game wizard..." (top right). It walks you through:
   1. Add the game: pick your ROM file (or drag it onto the window).

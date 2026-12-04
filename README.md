@@ -30,6 +30,15 @@ opens the same launcher. Everything works from buttons; hover over any setting f
   *Save as preset...* for your own. Rarely-needed options sit under *More options*. *Show command* shows the
   exact command a button runs.
 - Settings are remembered per game in `launcher_settings.json` (gitignored).
+- **First start**: a welcome screen explains the buttons and offers the wizard or the free Airstriker demo
+  (Help → About → *Show the welcome screen again* brings it back).
+- **Help (F1)**: getting started, every hotkey (training/watch windows, Play yourself, RAM inspector) and the
+  version. The version also shows in the title bar and bottom-right corner.
+- **Errors** pop up in plain words with a fix tip and, where it helps, a fix button (*Add ROMs...* for a
+  missing ROM); *Show details* / *Copy details* has the technical part (`src/ui/errors.py`).
+
+Releases: bump `VERSION` in `src/version.py`, then push a matching tag (`v0.2.0`). The exe shows the tag, or
+"0.1.0 (test build abc1234)" for on-demand builds.
 
 `configs/`, `roms/`, `runs/` and `states/` sit next to the exe. The same commands work from a terminal:
 `RetroMLG.exe train --config nes/SuperMarioBros-Nes --n-envs 8 --watch` (also `play`, `manual`, `import`,

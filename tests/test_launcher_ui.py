@@ -225,3 +225,65 @@ def test_launcher_remembers_per_game_and_presets(tmp_path):
         d.win.destroy()
     finally:
         app.root.destroy()
+
+
+def test_errors_are_explained_in_plain_words():
+    from src.ui.errors import explain
+    tb = ("pygame 2.6 (SDL 2.28)\nUsing cuda device\nTraceback (most recent call last):\n  File \"x.py\", line 1\n"
+          "src.env.retro_backend.RomMissingError: No ROM for 'SuperMarioBros-Nes'. In the launcher click ...\n")
+    p = explain(tb, "train nes/SuperMarioBros-Nes")
+    assert p.title == "Game ROM missing" and "SuperMarioBros-Nes" in p.message and p.action == "add_roms"
+    assert "Add ROMs" in p.fix and "RomMissingError" in p.details
+    assert explain("FileNotFoundError: no final_model.zip in runs/x").title.startswith("This run has no saved")
+    assert explain("RuntimeError: CUDA error: out of memory").title == "Graphics card problem"
+    assert explain("numpy.core._exceptions._ArrayMemoryError: Unable to allocate 3 GiB").title == "Ran out of memory"
+    assert explain("PermissionError: [WinError 5] Access is denied").title == "Windows blocked a file"
+    # normal output before an unknown error must not be mistaken for the problem
+    p = explain("Using cuda device\npygame 2.6 (SDL 2.28)\nValueError: weird thing", "watch")
+    assert p.title == "Something went wrong" and "ValueError: weird thing" in p.message and "watch" in p.message
+    # no command-line instructions in the fix tips: everything is in button terms
+    from src.ui.errors import RULES
+    assert not [r for r in RULES if "python -m" in r[3] or "--" in r[3]]
+
+
+def test_help_lists_the_main_hotkeys_and_version():
+    from src.ui.help import HOTKEYS
+    from src.version import VERSION, version_string
+    keys = {k for _, rows in HOTKEYS for k, _ in rows}
+    for k in ("F1", "F2", "F3", "F5", "F7", "F8", "F9", "V", "H", "SPACE", "ESC", "R"):
+        assert k in keys, k
+    assert version_string().startswith(VERSION)
+
+
+@pytest.mark.skipif(not (os.environ.get("DISPLAY") or os.name == "nt") or not _has_display(),
+                    reason="needs tkinter and a display")
+def test_welcome_failure_popup_and_help(tmp_path):
+    import subprocess
+    from src.app import Launcher
+    from src.ui.welcome import WelcomeWindow
+    app = Launcher(store=Store(tmp_path / "s.json"))
+    try:
+        w = app.maybe_welcome()
+        assert isinstance(w, WelcomeWindow)
+        w.demo()  # Airstriker + Quick test preset on the Train tab
+        assert "Airstriker" in app.game.get() and app.preset_vars["train"][0].get().startswith("Quick test")
+        assert app.maybe_welcome() is None  # only the first time
+        assert Store(tmp_path / "s.json").get("welcome_seen") is True
+        # a task that crashes -> one friendly popup (not a pile), a task you stopped -> none
+        import sys
+        crash = [sys.executable, "-c", "raise MemoryError()"]
+        for _ in range(2):
+            p = subprocess.Popen(crash, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            app._pump("train test", p)
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdout=subprocess.PIPE, text=True)
+        app.stopping.add(p.pid)
+        p.terminate()
+        app._pump("watch test", p)
+        while not app.ui_queue.empty():
+            fn, *args = app.ui_queue.get()
+            fn(*args)
+        assert list(app.popups) == ["Ran out of memory"]
+        hw = app.open_help(1)
+        assert app.open_help() is hw and app.root.title().startswith("RetroMLG ")
+    finally:
+        app.root.destroy()

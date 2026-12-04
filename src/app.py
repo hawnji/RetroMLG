@@ -5,6 +5,7 @@
     RetroMLG.exe play|manual|import|graphs ...
     RetroMLG.exe video-test [dir]      check the bundled video encoder
     RetroMLG.exe some.nes other.zip    open the launcher and add those ROMs (drag files onto the exe)
+    RetroMLG.exe --version             print the version
 
 The window runs each task as a child process (the same exe with a sub-command), so the launcher
 stays responsive, several tasks can run at once, and each task's output streams into the log pane.
@@ -146,10 +147,16 @@ class Launcher:
         self.tk, self.ttk = tk, ttk
         self.store = store or Store()
         self.procs: list[tuple[str, subprocess.Popen, Path | None]] = []
+        self.stopping: set[int] = set()  # pids you stopped: their exit isn't an error
+        self.popups: dict[str, object] = {}  # open error popups by title (no pile of identical ones)
+        self.help_win = None
         import queue
         self.ui_queue: queue.Queue = queue.Queue()
         self.root = root = self._make_root()
-        root.title("RetroMLG")
+        from src.version import version_string
+        self.version = version_string()
+        root.title(f"RetroMLG {self.version}")
+        root.report_callback_exception = self._on_tk_error  # a button's error -> friendly popup, not a crash
         root.minsize(720, 600)
         RUNS_DIR.mkdir(exist_ok=True)
         self.cur_game: str | None = None  # game whose settings the form shows (for per-game memory)
@@ -238,23 +245,32 @@ class Launcher:
             row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
         self.forms["play"] = OptionForm(m, options.PLAY, start_row=2, on_change=lambda: self._customised("play"))
         self._buttons(m, self.forms["play"].next_row, ("Play", self.manual),
-                      ("Open save states folder", self.open_states), ("Show command", lambda: self.show_command("play")))
+                      ("Open save states folder", self.open_states), ("All hotkeys", lambda: self.open_help(1)),
+                      ("Show command", lambda: self.show_command("play")))
 
         # --- bottom bar + log ----------------------------------------------------------------------------
         bar = ttk.Frame(root)
         bar.pack(fill="x", **pad)
         tip(ttk.Button(bar, text="Stop all", command=self.stop_all),
             "Stops everything that's running. Training saves its model first.").pack(side="left")
-        ttk.Button(bar, text="Open runs folder", command=lambda: self.open_folder(RUNS_DIR)).pack(side="left", padx=6)
+        tip(ttk.Button(bar, text="Open runs folder", command=self.open_runs),
+            "Your training runs: saved AIs (checkpoints), logs and best-run videos, one folder per game "
+            "and date.").pack(side="left", padx=6)
         tip(ttk.Button(bar, text="Refresh lists", command=self.refresh),
             "Re-scan games, runs and save states.").pack(side="left")
+        tip(ttk.Button(bar, text="Help (F1)", command=self.open_help),
+            "Getting started, every hotkey, and the version number.").pack(side="left", padx=6)
+        self.version_label = ttk.Label(bar, text=f"v{self.version}", foreground="#888")
+        self.version_label.pack(side="right")
+        tip(self.version_label, "RetroMLG version. Mention it when you report a problem.")
         self.status = ttk.Label(bar, text="")
-        self.status.pack(side="right")
+        self.status.pack(side="right", padx=8)
 
         self.log = tk.Text(root, height=12, wrap="none", state="disabled", font=("Consolas", 9))
         self.log.pack(fill="both", expand=True, **pad)
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.bind("<F1>", lambda _e: self.open_help())
         self._setup_drop()
         self.forms["watch"].set(options.clean("watch", self.store.get("watch", {})))
         self.refresh()
@@ -496,8 +512,11 @@ class Launcher:
               on_exit=None):
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        from src.config import REPO_ROOT
+        # cwd: `python -m src.app` children must find the src package wherever the launcher was started from
         p = subprocess.Popen(child_cmd(*args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, text=True, errors="replace", creationflags=flags, env=env)
+                             stdin=subprocess.DEVNULL, text=True, errors="replace", creationflags=flags, env=env,
+                             cwd=REPO_ROOT)
         self.procs.append((name, p, stop_file))
         self.write(f"\n--- {name} started ---\n")
         threading.Thread(target=self._pump, args=(name, p, on_run_dir, on_line, on_exit), daemon=True).start()
@@ -505,8 +524,11 @@ class Launcher:
 
     def _pump(self, name, p, on_run_dir=None, on_line=None, on_exit=None):
         """Reader thread: hands each output line to the Tk thread through self.ui_queue (Tk isn't thread-safe)."""
+        import collections
         call = self.ui_queue.put
+        tail: collections.deque = collections.deque(maxlen=80)  # what a failure popup explains
         for line in p.stdout:
+            tail.append(line)
             if on_line and on_line(line) is False:
                 continue  # consumed (not shown)
             call((self.write, line))
@@ -514,7 +536,11 @@ class Launcher:
                 call((on_run_dir, Path(line[len("run dir: "):].strip())))
                 on_run_dir = None
         code = p.wait()
-        call((self.write, f"--- {name} finished (exit {code}) ---\n"))
+        stopped = p.pid in self.stopping
+        call((self.write, f"--- {name} {'stopped' if stopped else 'finished'}"
+                          f"{'' if code == 0 or stopped else ' with an error'} ---\n"))
+        if code != 0 and not stopped:
+            call((self.task_failed, name, "".join(tail)))
         call((self.refresh,))
         if on_exit:
             call((on_exit, code))
@@ -526,8 +552,9 @@ class Launcher:
                 fn, *args = self.ui_queue.get_nowait()
                 try:
                     fn(*args)
-                except Exception as e:  # noqa: BLE001 - a callback error must not stop the log
-                    self.write(f"(launcher error: {e})\n")
+                except Exception:  # noqa: BLE001 - a callback error must not stop the log
+                    import traceback
+                    self.show_problem(traceback.format_exc())
         except queue.Empty:
             pass
         self.procs = [t for t in self.procs if t[1].poll() is None]
@@ -633,8 +660,10 @@ class Launcher:
     def import_paths(self, paths: list[str], on_done=None):
         """Import ROM files/folders in a child process, then select the (first) new game."""
         found: list[str] = []
+        log: list[str] = []
 
         def line(text):
+            log.append(text)
             if text.startswith("IMPORTED_GAME "):
                 found.append(text.split(" ", 1)[1].strip())
                 return False
@@ -645,9 +674,14 @@ class Launcher:
                 self.select_game(config_name_for(found[0], list(_values(self.game_box))) or self.game.get())
                 self.write(f"Added: {', '.join(dict.fromkeys(found))}\n")
             elif code == 0:
-                self.error("None of those files matched a game RetroMLG knows.\n\nIt needs the exact original "
-                           "ROM dump (for example the 'World' or 'USA' release, unmodified). See the log for each "
-                           "file.")
+                from src.ui.errors import Problem
+                self.show_problem(problem=Problem(
+                    "RetroMLG didn't recognize those files",
+                    "None of the files matched a game RetroMLG knows, so nothing was added.",
+                    "RetroMLG needs the exact original ROM of a supported game (for example the 'USA' or 'World' "
+                    "release, unmodified; a .zip is fine). Hacks, translations and 'fixed' versions don't match. "
+                    "Click 'Show details' to see what happened to each file, then try another copy.",
+                    "add_roms", "".join(log)))
             if on_done:
                 on_done(found)
 
@@ -665,9 +699,70 @@ class Launcher:
         from src.ui.wizard import NewGameWizard
         return NewGameWizard(self)
 
+    # ---- errors, help, welcome --------------------------------------------------------------------------
+    def task_failed(self, name: str, output: str):
+        """A task (training, watching, playing, importing) ended with an error: explain it in a popup."""
+        self.show_problem(output, task=name)
+
+    def show_problem(self, text: str = "", task: str = "", problem=None):
+        """Friendly popup for an error text/traceback (or a ready-made Problem), with a fix tip and button."""
+        from src.ui.errors import ErrorDialog, explain
+        problem = problem or explain(text, task)
+        old = self.popups.get(problem.title)
+        try:
+            if old is not None and old.win.winfo_exists():
+                old.win.lift()
+                return old
+        except Exception:  # noqa: BLE001
+            pass
+        actions = {"add_roms": self.add_roms, "wizard": self.open_wizard, "edit_rewards": self.open_reward_editor,
+                   "refresh": self.refresh, "runs": self.open_runs}
+        dlg = self.popups[problem.title] = ErrorDialog(self.root, problem, actions)
+        self.write(f"Problem: {problem.title}. {problem.fix}\n")
+        return dlg
+
+    def _on_tk_error(self, exc, val, tb):
+        import traceback
+        text = "".join(traceback.format_exception(exc, val, tb))
+        print(text, file=sys.stderr)
+        try:
+            self.show_problem(text)
+        except Exception:  # noqa: BLE001 - last resort: the log
+            self.write(text)
+
+    def open_help(self, tab: int = 0):
+        from src.ui.help import HelpWindow
+        try:
+            if self.help_win is not None and self.help_win.win.winfo_exists():
+                self.help_win.nb.select(tab)
+                self.help_win.win.lift()
+                return self.help_win
+        except Exception:  # noqa: BLE001
+            pass
+        self.help_win = HelpWindow(self.root, on_welcome=self.show_welcome, on_open_runs=self.open_runs, tab=tab)
+        return self.help_win
+
+    def show_welcome(self):
+        from src.ui.welcome import WelcomeWindow
+        return WelcomeWindow(self)
+
+    def maybe_welcome(self):
+        """First start (or 'show every time' ticked): open the welcome screen."""
+        if not self.store.get("welcome_seen"):
+            return self.show_welcome()
+        return None
+
+    def game_names(self) -> list[str]:
+        return _values(self.game_box)
+
+    def open_runs(self):
+        from src.config import RUNS_DIR
+        self.open_folder(RUNS_DIR)
+
     # ---- misc -------------------------------------------------------------------------------------------
     def stop_all(self):
         for name, p, stop in self.procs:
+            self.stopping.add(p.pid)
             if stop is not None:
                 stop.touch()  # training saves its model, then exits
                 self.write(f"stopping {name} (saving model)...\n")
@@ -723,10 +818,38 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(1)
     elif argv and argv[0] in ("-h", "--help"):
         print(__doc__)
+    elif argv and argv[0] in ("-V", "--version"):
+        from src.version import version_string
+        print(f"RetroMLG {version_string()}")
     else:
         # Files dropped onto RetroMLG.exe arrive as arguments: open the launcher and add them as ROMs.
-        drops = [a for a in argv if Path(a).exists()]
-        Launcher(import_on_start=drops or None).mainloop()
+        drops = [str(Path(a).resolve()) for a in argv if Path(a).exists()]
+        try:
+            app = Launcher(import_on_start=drops or None)
+        except Exception:  # noqa: BLE001 - say what's wrong in a window, not a silent exit
+            import traceback
+            text = traceback.format_exc()
+            print(text, file=sys.stderr)
+            _startup_error(text)
+            sys.exit(1)
+        app.root.after(400, app.maybe_welcome)
+        app.mainloop()
+
+
+def _startup_error(text: str) -> None:
+    """The launcher couldn't open: show the friendly explanation in a plain window if Tk works at all."""
+    try:
+        import tkinter as tk
+
+        from src.ui.errors import ErrorDialog, explain
+        root = tk.Tk()
+        root.withdraw()
+        dlg = ErrorDialog(root, explain(text, "the launcher"), transient=False)
+        dlg.win.protocol("WM_DELETE_WINDOW", root.destroy)
+        dlg.win.bind("<Destroy>", lambda e: root.destroy() if e.widget is dlg.win else None)
+        root.mainloop()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 if __name__ == "__main__":
