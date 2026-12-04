@@ -61,11 +61,16 @@ jobs:
       - name: Smoke-test the exe (train 2 envs, then watch the result)
         timeout-minutes: 15
         shell: pwsh
+        env:
+          PYTHONUNBUFFERED: "1"
+          RETROMLG_HANG_DUMP: "240"
         run: |
           $exe = "dist\RetroMLG\RetroMLG.exe"
+          & $exe manual --config genesis/Airstriker-Genesis --frames 30 | Out-Host
+          if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue; throw "manual exited $LASTEXITCODE" }
           & $exe train --config genesis/Airstriker-Genesis --n-envs 2 --timesteps 1024 --n-steps 256 | Out-Host
           $code = $LASTEXITCODE
-          Get-Content dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue
+          Get-Content dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue  # worker processes log here
           if ($code -ne 0) { throw "train exited $code" }
           $run = Get-ChildItem dist\RetroMLG\runs\Airstriker-Genesis | Select-Object -First 1
           if (-not (Test-Path "$($run.FullName)\final_model.zip")) { throw "no model saved" }

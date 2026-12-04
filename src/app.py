@@ -235,8 +235,11 @@ def _ensure_streams():
 
 
 def main(argv: list[str] | None = None) -> None:
-    multiprocessing.freeze_support()  # SubprocVecEnv workers re-launch the exe
     _ensure_streams()
+    if os.environ.get("RETROMLG_HANG_DUMP"):  # debugging aid: dump all stacks and exit if still running
+        import faulthandler
+        faulthandler.dump_traceback_later(int(os.environ["RETROMLG_HANG_DUMP"]), exit=True)
+    multiprocessing.freeze_support()  # SubprocVecEnv workers re-launch the exe and stop here
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in COMMANDS:
         try:
