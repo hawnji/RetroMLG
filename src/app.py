@@ -239,7 +239,15 @@ def main(argv: list[str] | None = None) -> None:
     _ensure_streams()
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in COMMANDS:
-        run_command(argv[0], argv[1:])
+        try:
+            run_command(argv[0], argv[1:])
+        except SystemExit:
+            raise
+        except BaseException:
+            # Print instead of letting the windowed exe pop up a blocking error dialog.
+            import traceback
+            traceback.print_exc()
+            sys.exit(1)
     elif argv and argv[0] in ("-h", "--help"):
         print(__doc__)
     else:

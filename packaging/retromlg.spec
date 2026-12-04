@@ -1,11 +1,17 @@
 # PyInstaller spec for RetroMLG.exe (one-folder build). Build from the repo root:
 #     pyinstaller packaging/retromlg.spec --noconfirm
 # configs/, roms/ and runs/ are not bundled: packaging/build_windows.ps1 puts them next to the exe.
+import os
+import sys
+
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
-ROOT = SPECPATH + "/.."
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+sys.path.insert(0, ROOT)  # so collect_submodules("src") can import our package
 
-datas, binaries, hidden = [], [], collect_submodules("src")
+datas, binaries = [], []
+hidden = collect_submodules("src") + ["src.agents.train", "src.agents.play", "src.manual.manual_play",
+                                      "src.tools.import_roms"]
 for pkg in ("stable_retro", "pygame"):
     d, b, h = collect_all(pkg)
     datas += d
@@ -13,7 +19,7 @@ for pkg in ("stable_retro", "pygame"):
     hidden += h
 
 a = Analysis(
-    [ROOT + "/packaging/entry.py"],
+    [os.path.join(ROOT, "packaging", "entry.py")],
     pathex=[ROOT],
     datas=datas,
     binaries=binaries,

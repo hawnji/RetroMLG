@@ -39,6 +39,7 @@ jobs:
   exe:
     needs: stable-retro-wheel
     runs-on: windows-latest
+    timeout-minutes: 60
     permissions:
       contents: write  # attach the zip to v* tag releases
     env:
@@ -58,6 +59,7 @@ jobs:
       - name: Tests on Windows (source)
         run: python -m pytest -q
       - name: Smoke-test the exe (train 2 envs, then watch the result)
+        timeout-minutes: 15
         shell: pwsh
         run: |
           $exe = "dist\RetroMLG\RetroMLG.exe"
