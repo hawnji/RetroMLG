@@ -3,6 +3,7 @@
     RetroMLG.exe                       open the launcher window
     RetroMLG.exe train --config ...    same flags as python -m src.agents.train
     RetroMLG.exe play|manual|import ...
+    RetroMLG.exe video-test [dir]      check the bundled video encoder
 
 The window runs each task as a child process (the same exe with a sub-command), so the launcher
 stays responsive, several tasks can run at once, and each task's output streams into the log pane.
@@ -22,6 +23,7 @@ COMMANDS = {
     "play": "src.agents.play",
     "manual": "src.manual.manual_play",
     "import": "src.tools.import_roms",
+    "video-test": "src.tools.video",  # writes a test MP4 + GIF: checks the bundled encoder works
 }
 
 
@@ -75,6 +77,12 @@ def config_game(cfg_name_or_path) -> str | None:
         return None
 
 
+RECORD_CHOICES = {
+    "mp4": "MP4 video of each new best run",
+    "gif": "GIF of each new best run",
+    "both": "MP4 + GIF of each new best run",
+    "off": "Off",
+}
 RESET_CHOICES = {
     "continuous": "Continuous: each restarts as soon as it fails",
     "sync": "Sync: all play until they fail, then restart together",
@@ -129,7 +137,9 @@ class Launcher:
         self.reset_mode = tk.StringVar(value="continuous")
         self._row(t, 3, "View", self._choice(t, self.view, VIEW_CHOICES))
         self._row(t, 4, "Restart", self._choice(t, self.reset_mode, RESET_CHOICES))
-        ttk.Button(t, text="Start training", command=self.train).grid(row=5, column=0, sticky="w", pady=6)
+        self.record = tk.StringVar(value="mp4")
+        self._row(t, 5, "Record best runs", self._choice(t, self.record, RECORD_CHOICES))
+        ttk.Button(t, text="Start training", command=self.train).grid(row=6, column=0, sticky="w", pady=6)
 
         # Watch
         w = ttk.Frame(tabs, padding=8)
@@ -148,9 +158,11 @@ class Launcher:
         self._row(w, 4, "Restart", self._choice(w, self.play_reset, RESET_CHOICES))
         self.play_state = tk.StringVar(value=DEFAULT_STATE)
         self.play_state_box = ttk.Combobox(w, textvariable=self.play_state, state="readonly", width=32)
-        self._row(w, 5, "Start from", self.play_state_box)
+        self._row(w, 6, "Start from", self.play_state_box)
         self.run_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh_states())
-        ttk.Button(w, text="Watch", command=self.play).grid(row=6, column=0, sticky="w", pady=6)
+        self.play_record = tk.StringVar(value="mp4")
+        self._row(w, 5, "Record best runs", self._choice(w, self.play_record, RECORD_CHOICES))
+        ttk.Button(w, text="Watch", command=self.play).grid(row=7, column=0, sticky="w", pady=6)
 
         # Manual
         m = ttk.Frame(tabs, padding=8)
@@ -253,7 +265,8 @@ class Launcher:
         stop.unlink(missing_ok=True)
         args = ["train", "--config", self.game.get(), "--n-envs", self.n_envs.get(),
                 "--timesteps", self.timesteps.get().replace(",", "").replace("_", ""), "--stop-file", stop,
-                "--view", self.view.get(), "--reset-mode", self.reset_mode.get(), *self._state_args(self.state)]
+                "--view", self.view.get(), "--reset-mode", self.reset_mode.get(), "--record", self.record.get(),
+                *self._state_args(self.state)]
         if self.watch.get():
             args.append("--watch")
         self.start(f"train {self.game.get()}", *args, stop_file=stop)
@@ -266,7 +279,7 @@ class Launcher:
         self.start(f"watch {self.run.get()}", "play", "--run", RUNS_DIR / self.run.get(),
                    "--n-envs", self.play_envs.get(), "--speed", self.speed.get(),
                    "--view", self.play_view.get(), "--reset-mode", self.play_reset.get(),
-                   *self._state_args(self.play_state))
+                   "--record", self.play_record.get(), *self._state_args(self.play_state))
 
     def manual(self):
         if self.game.get():

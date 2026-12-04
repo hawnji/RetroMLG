@@ -12,6 +12,9 @@ Double-click RetroMLG.exe. Pick a game, then Train, Watch agent, or Play yoursel
   Pick a save under "Start from" to train or watch from that spot.
 - Play yourself with "RAM inspector" ticked (or F2) to find RAM addresses for a new game's
   reward config; F8 writes the ones you found into the config.
+- Best runs are saved as MP4 (or GIF) in runs\<game>\<time>\videos\ while training and
+  watching. Change or turn it off with "Record best runs" on the Train and Watch tabs.
+  "RetroMLG.exe video-test" writes a test video if you want to check the encoder.
 - Add games by putting new config files in configs\<console>\ (see the project README).
 
 Command line (same flags as the Python modules):

@@ -8,7 +8,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 python -m pip install --upgrade pip
 python -m pip install --index-url https://download.pytorch.org/whl/cpu torch   # CPU torch: ~1/10 the size of CUDA
 python -m pip install (Get-ChildItem dist-wheels\stable_retro-*.whl | Select-Object -First 1).FullName
-python -m pip install "gymnasium>=1.0" "stable-baselines3>=2.3" "numpy>=1.26" "pygame>=2.5" pytest pyinstaller
+python -m pip install "gymnasium>=1.0" "stable-baselines3>=2.3" "numpy>=1.26" "pygame>=2.5" "imageio-ffmpeg>=0.5" pytest pyinstaller
 
 pyinstaller packaging/retromlg.spec --noconfirm --distpath dist --workpath build
 if ($LASTEXITCODE -ne 0) { throw "pyinstaller failed" }

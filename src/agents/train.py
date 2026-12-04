@@ -3,7 +3,7 @@
     python -m src.agents.train --config nes/SuperMarioBros-Nes --n-envs 8 --watch
     python -m src.agents.train --config genesis/Airstriker-Genesis --timesteps 2000   # no ROM needed
 
-Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, checkpoints/, final_model.zip}
+Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, checkpoints/, videos/, final_model.zip}
     python -m src.agents.train --config ... --watch --view spotlight --reset-mode sync
     python -m src.agents.train --config ... --state save-03          # start at your F5 save state
     python -m src.agents.train --config ... --state save-01,save-02  # random one per episode
@@ -12,6 +12,7 @@ Watch window keys: SPACE pause training, H hide screens (full speed), V cycle gr
 ESC close window (training continues).
 --reset-mode sync: finished instances wait (greyed out) until all have finished, then all restart.
 Their idle steps are left out of PPO updates, so training data stays clean.
+--record mp4|gif|both|off: every new best episode is saved to videos/ (newest --record-keep kept).
 """
 from __future__ import annotations
 
@@ -30,7 +31,9 @@ from src.config import RUNS_DIR, game_slug, load_config
 from src.manual.viewer import VIEWS
 from src.agents.masked_buffer import FrozenMaskCallback, MaskedRolloutBuffer
 from src.env.states import as_list
+from src.env.recorder import BestRecorder
 from src.env.sync import RESET_MODES
+from src.tools.video import RECORD_CHOICES, record_formats
 from src.env.vec import MAX_ENVS, make_vec_env
 
 PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=4,
@@ -89,6 +92,20 @@ class WatchCallback(BaseCallback):
             self.viewer.close()
 
 
+class RecordBestCallback(BaseCallback):
+    """Saves a video of each new best episode (see src/env/recorder.py)."""
+
+    def __init__(self, recorder: BestRecorder):
+        super().__init__()
+        self.recorder = recorder
+
+    def _on_step(self) -> bool:
+        best = self.recorder.update(self.locals["dones"], self.locals["infos"], self.num_timesteps)
+        if best is not None:
+            self.logger.record("rollout/best_ep_rew", best)
+        return True
+
+
 class StopFileCallback(BaseCallback):
     """Stop cleanly (model still saved) once `path` exists. The launcher uses it as a Stop button."""
 
@@ -142,6 +159,9 @@ def parse_args(argv=None):
     p.add_argument("--state", default=None,
                    help="start every episode from this save state (overrides the config's 'state'); "
                         "comma-separate several to pick one at random per episode")
+    p.add_argument("--record", choices=RECORD_CHOICES, default="mp4",
+                   help="save each new best episode as video in <run>/videos (off to disable)")
+    p.add_argument("--record-keep", type=int, default=5, help="newest best-run videos to keep (0 = all)")
     p.add_argument("--watch-fps", type=float, default=30, help="window redraws per second while watching")
     p.add_argument("--n-steps", type=int, default=None, help="PPO rollout length per env (overrides config)")
     p.add_argument("--checkpoint-every", type=int, default=100_000, help="timesteps between checkpoints")
@@ -169,7 +189,10 @@ def main(argv=None) -> Path:
     (run_dir / "args.json").write_text(json.dumps(vars(a), indent=2))
     print(f"run dir: {run_dir}")
 
-    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"), reset_mode=a.reset_mode)
+    formats = record_formats(a.record)
+    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"), reset_mode=a.reset_mode,
+                       record=bool(formats))
+    recorder = BestRecorder(env, run_dir / "videos", formats, fps=60 / cfg["frame_skip"], keep=a.record_keep)
     hp = {**PPO_DEFAULTS, **cfg.get("train", {})}
     if a.n_steps:
         hp["n_steps"] = a.n_steps
@@ -191,6 +214,8 @@ def main(argv=None) -> Path:
     callbacks = [CheckpointCallback(max(1, a.checkpoint_every // a.n_envs), str(run_dir / "checkpoints"), "ppo")]
     if a.reset_mode == "sync":
         callbacks.append(FrozenMaskCallback())
+    if formats:
+        callbacks.append(RecordBestCallback(recorder))
     if a.stop_file:
         callbacks.append(StopFileCallback(a.stop_file))
     if a.watch:
@@ -201,6 +226,7 @@ def main(argv=None) -> Path:
         print("interrupted, saving model")
     finally:
         model.save(run_dir / "final_model")
+        recorder.finish()
         env.close()
     print(f"saved {run_dir / 'final_model.zip'}")
     return run_dir
