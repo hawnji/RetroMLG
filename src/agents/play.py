@@ -3,7 +3,9 @@
     python -m src.agents.play --run runs/SuperMarioBros-Nes/20261204-120000 --n-envs 4
     python -m src.agents.play --model path/to/model.zip --config nes/SuperMarioBros-Nes --speed 4
 
-Keys: SPACE pause, +/- change speed, 0 uncapped, ESC quit.
+    python -m src.agents.play --run ... --n-envs 9 --view spotlight --reset-mode sync
+
+Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo, ESC quit.
 """
 from __future__ import annotations
 
@@ -15,8 +17,9 @@ import pygame
 from stable_baselines3 import PPO
 
 from src.config import load_config
+from src.env.sync import RESET_MODES
 from src.env.vec import MAX_ENVS, make_vec_env
-from src.manual.viewer import GridViewer
+from src.manual.viewer import VIEWS, GridViewer, pick_best
 
 SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16]
 
@@ -38,6 +41,11 @@ def main(argv=None) -> list[float]:
     p.add_argument("--n-envs", type=int, default=1, help=f"1..{MAX_ENVS}")
     p.add_argument("--episodes", type=int, default=0, help="stop after N finished episodes (0 = forever)")
     p.add_argument("--speed", type=float, default=1.0, help="1 = real time, 0 = uncapped")
+    p.add_argument("--view", choices=VIEWS, default="grid",
+                   help="grid, spotlight (best running instance large) or solo (best only); V cycles")
+    p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
+                   help="continuous: each instance restarts when it fails; sync: all play until they fail, "
+                        "then restart together")
     p.add_argument("--stochastic", action="store_true", help="sample actions instead of argmax")
     p.add_argument("--max-steps", type=int, default=0, help="stop after N steps (for tests)")
     a = p.parse_args(argv)
@@ -45,10 +53,12 @@ def main(argv=None) -> list[float]:
     run = Path(a.run) if a.run else None
     cfg = load_config(a.config or (run / "config.json"))
     model = PPO.load(a.model or find_model(run), device="cpu")
-    env = make_vec_env(cfg, a.n_envs)
+    env = make_vec_env(cfg, a.n_envs, reset_mode=a.reset_mode)
     obs = env.reset()
-    viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, "RetroMLG play")
+    viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, "RetroMLG play", view=a.view)
     speed, finished, ret, steps = a.speed, [], np.zeros(a.n_envs), 0
+    last = [0.0] * a.n_envs
+    held, focus, rounds = np.zeros(a.n_envs, dtype=bool), 0, 0
     try:
         while not viewer.closed:
             for ev in viewer.poll():
@@ -63,15 +73,23 @@ def main(argv=None) -> list[float]:
                 viewer.tick(15)
                 continue
             act, _ = model.predict(obs, deterministic=not a.stochastic)
-            obs, rew, dones, _ = env.step(act)
+            obs, rew, dones, infos = env.step(act)
             ret += rew
             steps += 1
             for i in np.flatnonzero(dones):
                 finished.append(float(ret[i]))
                 print(f"env {i} episode return {ret[i]:.1f}")
-                ret[i] = 0
-            viewer.show(env.env_method("render"), [f"#{i} R {r:.1f}" for i, r in enumerate(ret)],
-                        status=f"speed {'max' if not speed else f'{speed}x'}  episodes {len(finished)}")
+                last[i], ret[i] = float(ret[i]), 0
+            held = np.array([info.get("held", False) for info in infos])
+            if a.reset_mode == "sync" and dones.any() and not held.any():
+                rounds += 1
+                print(f"round {rounds} done, best {max(last):.1f}; restarting all")
+            focus = pick_best(ret, ~held, focus)
+            labels = [f"#{i} DONE R {last[i]:.1f}" if held[i] else f"#{i} R {r:.1f}" for i, r in enumerate(ret)]
+            status = f"speed {'max' if not speed else f'{speed}x'}  episodes {len(finished)}"
+            if a.reset_mode == "sync":
+                status += f"  round {rounds + 1}  waiting {held.sum()}/{a.n_envs}"
+            viewer.show(env.env_method("render"), labels, status=status, focus=focus, dim=list(held))
             viewer.tick(speed * 60 / cfg["frame_skip"])
             if (a.episodes and len(finished) >= a.episodes) or (a.max_steps and steps >= a.max_steps):
                 break
