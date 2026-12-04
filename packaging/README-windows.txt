@@ -8,6 +8,9 @@ Double-click RetroMLG.exe. Pick a game, then Train, Watch agent, or Play yoursel
   and choose that folder. The file must be the exact dump Stable-Retro expects
   (e.g. "Super Mario Bros. (World)" for SuperMarioBros-Nes).
 - Training output goes to runs\<game>\<time>\. "Stop all" stops training and saves the model.
+- Best runs are saved as MP4 (or GIF) in runs\<game>\<time>\videos\ while training and
+  watching. Change or turn it off with "Record best runs" on the Train and Watch tabs.
+  "RetroMLG.exe video-test" writes a test video if you want to check the encoder.
 - Add games by putting new config files in configs\<console>\ (see the project README).
 
 Command line (same flags as the Python modules):

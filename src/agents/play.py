@@ -5,11 +5,14 @@
 
     python -m src.agents.play --run ... --n-envs 9 --view spotlight --reset-mode sync
 
+Each new best episode is saved as video to <run>/videos/watch_* (--record off to disable).
+
 Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo, ESC quit.
 """
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +20,9 @@ import pygame
 from stable_baselines3 import PPO
 
 from src.config import load_config
+from src.env.recorder import BestRecorder
 from src.env.sync import RESET_MODES
+from src.tools.video import RECORD_CHOICES, record_formats
 from src.env.vec import MAX_ENVS, make_vec_env
 from src.manual.viewer import VIEWS, GridViewer, pick_best
 
@@ -46,14 +51,24 @@ def main(argv=None) -> list[float]:
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
+    p.add_argument("--record", choices=RECORD_CHOICES, default="mp4",
+                   help="save each new best episode as video in the run's videos folder (off to disable)")
+    p.add_argument("--record-keep", type=int, default=5, help="newest best-run videos to keep (0 = all)")
     p.add_argument("--stochastic", action="store_true", help="sample actions instead of argmax")
     p.add_argument("--max-steps", type=int, default=0, help="stop after N steps (for tests)")
     a = p.parse_args(argv)
 
     run = Path(a.run) if a.run else None
     cfg = load_config(a.config or (run / "config.json"))
-    model = PPO.load(a.model or find_model(run), device="cpu")
-    env = make_vec_env(cfg, a.n_envs, reset_mode=a.reset_mode)
+    model_path = Path(a.model) if a.model else find_model(run)
+    model = PPO.load(model_path, device="cpu")
+    formats = record_formats(a.record)
+    env = make_vec_env(cfg, a.n_envs, reset_mode=a.reset_mode, record=bool(formats))
+    # Videos go in the run folder (the model's own folder when only --model is given).
+    vid_dir = (run or (model_path.parent.parent if model_path.parent.name == "checkpoints"
+                       else model_path.parent)) / "videos"
+    prefix = "watch_" + datetime.now().strftime("%Y%m%d-%H%M%S")
+    recorder = BestRecorder(env, vid_dir, formats, fps=60 / cfg["frame_skip"], prefix=prefix, keep=a.record_keep)
     obs = env.reset()
     viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, "RetroMLG play", view=a.view)
     speed, finished, ret, steps = a.speed, [], np.zeros(a.n_envs), 0
@@ -80,6 +95,7 @@ def main(argv=None) -> list[float]:
                 finished.append(float(ret[i]))
                 print(f"env {i} episode return {ret[i]:.1f}")
                 last[i], ret[i] = float(ret[i]), 0
+            recorder.update(dones, infos, steps)
             held = np.array([info.get("held", False) for info in infos])
             if a.reset_mode == "sync" and dones.any() and not held.any():
                 rounds += 1
@@ -95,6 +111,7 @@ def main(argv=None) -> list[float]:
                 break
     finally:
         viewer.close()
+        recorder.finish()
         env.close()
     return finished
 
