@@ -29,7 +29,7 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q g++-mingw-w64-x86-64 mingw-w64-tools cmake unzip
+          sudo apt-get install -y -q g++-mingw-w64-x86-64 libz-mingw-w64-dev mingw-w64-tools pkg-config cmake unzip
           packaging/build_stable_retro_wheel.sh "$STABLE_RETRO_VERSION" dist-wheels
       - uses: actions/upload-artifact@v4
         with:

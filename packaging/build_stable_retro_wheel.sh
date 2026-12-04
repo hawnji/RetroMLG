@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cross-compile a Windows (win_amd64, CPython 3.11) wheel of stable-retro on Linux with MinGW.
 # stable-retro publishes no Windows wheels, and its own Windows build is this same MinGW cross-compile.
-#   sudo apt-get install g++-mingw-w64-x86-64 mingw-w64-tools cmake unzip
+#   sudo apt-get install g++-mingw-w64-x86-64 libz-mingw-w64-dev mingw-w64-tools pkg-config cmake unzip
 #   packaging/build_stable_retro_wheel.sh [version] [outdir]
 set -euo pipefail
 VER=${1:-1.0.2}
