@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+FROZEN = getattr(sys, "frozen", False)  # running as the packaged RetroMLG.exe
+# Packaged: configs/, runs/ and roms/ sit next to the exe so users can add games and keep their runs.
+REPO_ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent.parent
 CONFIG_DIR = REPO_ROOT / "configs"
 RUNS_DIR = REPO_ROOT / "runs"
+ROMS_DIR = REPO_ROOT / "roms"
 
 DEFAULTS: dict[str, Any] = {
     "backend": "retro",

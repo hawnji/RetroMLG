@@ -1,6 +1,9 @@
 """Stable-Retro backend. Only the raw emulator is used: reward/done come from our own RAM config."""
 from __future__ import annotations
 
+import os
+import sys
+
 import numpy as np
 
 from .base_env import Backend
@@ -15,6 +18,12 @@ def _retro():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         import stable_retro
+    if sys.platform == "win32":
+        # Emulator cores are DLLs loaded by full path; their own dependencies (libwinpthread-1.dll in the
+        # Windows build) sit beside them, and Windows only finds those through PATH.
+        cores = os.path.join(os.path.dirname(stable_retro.__file__), "cores")
+        if cores not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = cores + os.pathsep + os.environ.get("PATH", "")
     return stable_retro
 
 
