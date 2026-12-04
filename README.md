@@ -1,3 +1,106 @@
 # RetroMLG
 
-RL agents + manual play for retro console emulators.
+Reinforcement-learning agents for retro consoles (NES, Game Boy, SNES, Genesis) via
+[Stable-Retro](https://github.com/Farama-Foundation/stable-retro) + Stable-Baselines3 PPO, plus a manual play mode.
+Agent and human play through the same env layer, and rewards come from per-game JSON configs.
+
+## Setup
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Python 3.11+
+pip install -r requirements.txt
+pytest -q          # runs fully without any ROM (uses Airstriker, a free ROM bundled with Stable-Retro)
+```
+
+## ROMs
+
+ROMs aren't included. Put your own legally-owned ROM files in `roms/` and import them:
+
+```bash
+python -m src.tools.import_roms roms/
+```
+
+Stable-Retro matches them by SHA-1, so the file must be the exact dump it expects
+(e.g. *Super Mario Bros. (World)* for `SuperMarioBros-Nes-v0`).
+
+## Train
+
+```bash
+# Milestone game: Super Mario Bros (NES), 8 emulators in parallel, live tiled view
+python -m src.agents.train --config nes/SuperMarioBros-Nes --n-envs 8 --timesteps 2000000 --watch
+
+# No ROM needed: Airstriker (Genesis)
+python -m src.agents.train --config genesis/Airstriker-Genesis --n-envs 4 --timesteps 200000 --watch
+```
+
+- `--n-envs 1..16` parallel emulators (one process each). More envs = more steps/second, up to your CPU core count.
+- `--watch` shows every env tiled in one window. Keys: `SPACE` pause, `H` hide screens (full speed), `ESC` close the window (training keeps going).
+- Training always runs as fast as the CPU allows; `--watch-fps` only caps redraws. `--frame-skip N` makes each agent action cover more frames.
+- `--resume runs/.../final_model.zip` continues a run. Ctrl+C saves and exits.
+
+Outputs go to `runs/<game>/<timestamp>/`: `config.json` (snapshot), `args.json`, `monitor/` (per-env episode CSVs),
+`logs/` (progress.csv + TensorBoard: `tensorboard --logdir runs`), `checkpoints/`, `final_model.zip`.
+
+## Watch a trained agent
+
+```bash
+python -m src.agents.play --run runs/SuperMarioBros-Nes/<timestamp> --n-envs 4 --speed 2
+```
+
+`--speed 1` is real time, `0` uncapped. In the window: `+`/`-` change speed, `0` uncapped, `SPACE` pause.
+
+## Manual mode
+
+```bash
+python -m src.manual.manual_play --config nes/SuperMarioBros-Nes
+```
+
+Arrows = D-pad, `Z` = B, `X` = A, `Enter` = START, `Right Shift` = SELECT/MODE (`C`, `A/S/D`, `Q/W` for C, Y/X/Z, L/R).
+`R` reset, `SPACE` pause, `+`/`-`/`0` speed, `F1` toggle live RAM vars. The overlay shows the same reward the agent gets,
+so it's the quickest way to check a reward config.
+
+## Adding a game
+
+Create `configs/<console>/<Game>.json`. `game` is the Stable-Retro id (`python -c "import stable_retro; print(stable_retro.data.list_games())"`).
+
+```jsonc
+{
+  "game": "SuperMarioBros-Nes-v0", "console": "nes", "state": "Level1-1",
+  "frame_skip": 4, "max_episode_steps": 2500,
+  "actions": [[], ["RIGHT"], ["RIGHT", "A"]],           // discrete button combos the agent picks from
+  "ram": {
+    "byteswap16": false,                                // true for Genesis
+    "vars": {"x_page": {"address": "0x6D", "type": "u1"}, "x_screen": {"address": "0x86", "type": "u1"},
+             "time": {"address": "0x7F8", "type": "d3"}},   // numpy dtype, or dN = N one-digit bytes
+    "derived": {"x_pos": {"x_page": 256, "x_screen": 1}}     // weighted sum
+  },
+  "reward": {"step_penalty": 0.01, "rules": [
+    {"var": "x_pos", "op": "delta", "scale": 0.1, "clip": [-0.5, 0.5]},
+    {"var": "lives", "op": "decrease", "reward": -15}
+  ]},
+  "done": {"any": [{"var": "lives", "op": "decrease"}]},
+  "train": {"n_steps": 512, "learning_rate": 2.5e-4}      // PPO overrides
+}
+```
+
+Rule ops: `delta`, `increase`, `decrease`, `eq ne lt le gt ge` (with `value`), `in` (with `values`).
+
+## Layout
+
+```
+src/env/base_env.py        console-agnostic Gymnasium env + Backend interface
+src/env/retro_backend.py   Stable-Retro backend (raw emulator only)
+src/env/pyboy_backend.py   planned
+src/env/vec.py             1..16 parallel envs
+src/rewards/from_ram.py    reward/done from RAM rules
+src/rewards/curiosity.py   RND fallback (planned)
+src/agents/train.py        PPO training
+src/agents/play.py         run a trained agent
+src/manual/manual_play.py  human control
+src/manual/viewer.py       tiled pygame viewer
+configs/<console>/         per-game configs
+```
+
+## Roadmap
+
+RND curiosity for games without a config, PyBoy Game Boy backend, DQN option, more games.

@@ -1,0 +1,137 @@
+"""Train PPO on a game config.
+
+    python -m src.agents.train --config nes/SuperMarioBros-Nes --n-envs 8 --watch
+    python -m src.agents.train --config genesis/Airstriker-Genesis --timesteps 2000   # no ROM needed
+
+Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, checkpoints/, final_model.zip}
+Watch window keys: SPACE pause training, H hide screens (full speed), ESC close window (training continues).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
+from stable_baselines3.common.logger import configure
+
+from src.config import RUNS_DIR, game_slug, load_config
+from src.env.vec import MAX_ENVS, make_vec_env
+
+PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=4,
+                    gamma=0.99, gae_lambda=0.95, clip_range=0.1, ent_coef=0.01, vf_coef=0.5)
+
+
+class WatchCallback(BaseCallback):
+    """Tiled live view of every training env, redrawn at most `fps` times a second."""
+
+    def __init__(self, n_envs: int, fps: float, title: str):
+        super().__init__()
+        self.n_envs, self.fps, self.title = n_envs, fps, title
+        self.viewer = None
+        self.ep_ret = np.zeros(n_envs)
+        self.last_ret = [None] * n_envs
+        self.t0 = time.perf_counter()
+
+    def _on_training_start(self) -> None:
+        from src.manual.viewer import GridViewer, RateLimiter
+        frames = self.training_env.env_method("render")
+        self.viewer = GridViewer(self.n_envs, frames[0].shape, self.title)
+        self.limiter = RateLimiter(self.fps)
+
+    def _on_step(self) -> bool:
+        self.ep_ret += self.locals["rewards"]
+        for i, d in enumerate(self.locals["dones"]):
+            if d:
+                self.last_ret[i], self.ep_ret[i] = self.ep_ret[i], 0.0
+        if self.viewer is None or self.viewer.closed:
+            return True
+        self.viewer.poll()
+        while self.viewer.paused and not self.viewer.closed:
+            self.viewer.show([], status="[PAUSED]")
+            self.viewer.tick(15)
+            self.viewer.poll()
+        if self.limiter.ready():
+            frames = [] if self.viewer.hidden else self.training_env.env_method("render")
+            labels = [f"#{i} R {self.ep_ret[i]:.1f}" + (f" (last {self.last_ret[i]:.1f})"
+                      if self.last_ret[i] is not None else "") for i in range(self.n_envs)]
+            sps = self.num_timesteps / max(1e-6, time.perf_counter() - self.t0)
+            self.viewer.show(frames, labels, status=f"steps {self.num_timesteps:,}  {sps:,.0f} steps/s")
+            if self.viewer.closed:
+                self.viewer.close()
+        return True
+
+    def _on_training_end(self) -> None:
+        if self.viewer and not self.viewer.closed:
+            self.viewer.close()
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", required=True, help="path or name, e.g. nes/SuperMarioBros-Nes")
+    p.add_argument("--timesteps", type=int, default=1_000_000)
+    p.add_argument("--n-envs", type=int, default=8, help=f"parallel emulators, 1..{MAX_ENVS}")
+    p.add_argument("--frame-skip", type=int, default=None,
+                   help="frames per agent action (higher = faster emulation, coarser control)")
+    p.add_argument("--watch", action="store_true", help="show all envs live in a tiled window")
+    p.add_argument("--watch-fps", type=float, default=30, help="window redraws per second while watching")
+    p.add_argument("--n-steps", type=int, default=None, help="PPO rollout length per env (overrides config)")
+    p.add_argument("--checkpoint-every", type=int, default=100_000, help="timesteps between checkpoints")
+    p.add_argument("--resume", default=None, help="model .zip to continue training from")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--device", default="auto")
+    p.add_argument("--runs-dir", default=str(RUNS_DIR))
+    return p.parse_args(argv)
+
+
+def main(argv=None) -> Path:
+    a = parse_args(argv)
+    cfg = load_config(a.config)
+    if a.frame_skip:
+        cfg["frame_skip"] = a.frame_skip
+    slug = game_slug(cfg)
+    run_dir = Path(a.runs_dir) / slug / datetime.now().strftime("%Y%m%d-%H%M%S")
+    for sub in ("monitor", "logs", "checkpoints"):
+        (run_dir / sub).mkdir(parents=True, exist_ok=True)
+    (run_dir / "config.json").write_text(json.dumps({k: v for k, v in cfg.items() if k != "_path"}, indent=2))
+    (run_dir / "args.json").write_text(json.dumps(vars(a), indent=2))
+    print(f"run dir: {run_dir}")
+
+    env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(run_dir / "monitor"))
+    hp = {**PPO_DEFAULTS, **cfg.get("train", {})}
+    if a.n_steps:
+        hp["n_steps"] = a.n_steps
+    hp["batch_size"] = min(hp["batch_size"], hp["n_steps"] * a.n_envs)
+    if a.resume:
+        model = PPO.load(a.resume, env=env, device=a.device)
+    else:
+        model = PPO("CnnPolicy", env, seed=a.seed, device=a.device, verbose=0, **hp)
+
+    fmts = ["stdout", "csv"]
+    try:
+        import tensorboard  # noqa: F401
+        fmts.append("tensorboard")
+    except ImportError:
+        pass
+    model.set_logger(configure(str(run_dir / "logs"), fmts))
+
+    callbacks = [CheckpointCallback(max(1, a.checkpoint_every // a.n_envs), str(run_dir / "checkpoints"), "ppo")]
+    if a.watch:
+        callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}"))
+    try:
+        model.learn(a.timesteps, callback=CallbackList(callbacks), reset_num_timesteps=not a.resume)
+    except KeyboardInterrupt:
+        print("interrupted, saving model")
+    finally:
+        model.save(run_dir / "final_model")
+        env.close()
+    print(f"saved {run_dir / 'final_model.zip'}")
+    return run_dir
+
+
+if __name__ == "__main__":
+    main()
