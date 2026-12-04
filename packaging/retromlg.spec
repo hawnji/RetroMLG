@@ -11,17 +11,18 @@ sys.path.insert(0, ROOT)  # so collect_submodules("src") can import our package
 
 datas, binaries = [], []
 hidden = collect_submodules("src") + ["src.agents.train", "src.agents.play", "src.manual.manual_play",
-                                      "src.tools.import_roms"]
+                                      "src.tools.import_roms", "src.tools.video"]
 # stable-retro's C extension (pybind11) imports numpy.core.multiarray by name: numpy 2 keeps it as a shim
 # module that PyInstaller's static analysis cannot see.
 hidden += collect_submodules("numpy.core")
-for pkg in ("stable_retro", "pygame", "stable_baselines3"):  # these read data files at import
+# imageio_ffmpeg: its ffmpeg executable (binaries/ffmpeg-win-*.exe) is data that must be bundled too.
+for pkg in ("stable_retro", "pygame", "stable_baselines3", "imageio_ffmpeg"):  # these read data files at import
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hidden += h
 
-for dist in ("stable-baselines3", "gymnasium", "stable-retro", "torch", "numpy", "pygame"):
+for dist in ("stable-baselines3", "gymnasium", "stable-retro", "torch", "numpy", "pygame", "imageio-ffmpeg"):
     datas += copy_metadata(dist)
 
 a = Analysis(
