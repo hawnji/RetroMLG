@@ -55,7 +55,7 @@ class GridViewer:
                 x, y = (i % self.cols) * self.tile[0], (i // self.cols) * self.tile[1]
                 self.screen.blit(pygame.transform.scale(surf, self.tile), (x, y))
                 if labels and i < len(labels) and labels[i]:
-                    self._text(labels[i], (x + 4, y + 4))
+                    self._text(labels[i], (x + 4, y + self.tile[1] - self.font.get_height() - 4))
         pygame.display.set_caption(f"{self.title}  {status}".strip())
         pygame.display.flip()
 
