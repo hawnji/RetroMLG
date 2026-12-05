@@ -101,6 +101,10 @@ WATCH = [
         "--reset-mode", "continuous", choices=RESET),
     Opt("record", "Record best runs", "Saves a video when an instance beats the best score so far.", "choice",
         "mp4", "--record", "mp4", choices=RECORD),
+    Opt("smooth", "Smooth playback", "Show every frame of the big screens instead of one per AI move. "
+        "Turn off only if a slow PC can't keep up.", "choice", "on", "--smooth", "on",
+        choices={"on": "On: every frame (smooth)", "off": "Off: one frame per AI move (lighter)"},
+        advanced=True),
     Opt("episodes", "Stop after games", "Close after this many finished games (0 = keep playing).", "int", 0,
         "--episodes", 0, lo=0, hi=100_000, advanced=True),
     Opt("stochastic", "Add randomness", "Let the AI sometimes pick a less likely move instead of always its "
