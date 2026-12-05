@@ -11,6 +11,7 @@ Keys: arrows = D-pad, Z = B, X = A, C = C, A/S/D = Y/X/Z, Q/W = L/R,
       F9 load the last state saved (or the start state)
       F2 RAM inspector panel (find addresses for the reward config, see src/manual/inspector.py)
       F11 or Alt+Enter fullscreen (ESC leaves it; ESC again quits)
+      I show/hide the controller with the buttons you're pressing (--controller starts with it on)
 
 --record-trace FILE records the game's memory while you play, for the reward finder (src/rewards/auto_find.py);
 the launcher's "Find rewards for me" window uses it.
@@ -58,6 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--state", default=None,
                    help="start from this save state (name in states/<game>/, built-in name, or .state path)")
     p.add_argument("--fullscreen", action="store_true", help="start the live view fullscreen (F11 or Alt+Enter toggles, ESC leaves)")
+    p.add_argument("--controller", action="store_true",
+                   help="show the controller under the main screen with the buttons being pressed (I toggles)")
     p.add_argument("--inspect", action="store_true", help="open the RAM inspector panel (F2 toggles)")
     p.add_argument("--record-trace", default=None, help="record RAM while you play into this file (reward finder)")
     return p
@@ -79,7 +82,8 @@ def main(argv=None) -> float:
         rec = TraceRecorder(env.buttons)
         print("recording for the reward finder: score some points, move on, lose a life, then close the window")
     viewer = GridViewer(1, env.render().shape, f"RetroMLG manual: {cfg['game']}", scale=a.scale,
-                        fullscreen=a.fullscreen)
+                        fullscreen=a.fullscreen, controller=a.controller)
+    viewer.set_controller(cfg["console"], env.buttons)
     inspector = RamInspector(cfg, visible=a.inspect)
     speed, ret, show_vars, frame = a.speed, 0.0, True, 0
     last_save: bytes | None = None
@@ -147,7 +151,7 @@ def main(argv=None) -> float:
             status = f"speed {'max' if not speed else f'{speed}x'}"
             if rec is not None:
                 status = f"REC {len(rec) // 60}s  " + status
-            viewer.show([env.render()], [label], status=status, panel=panel)
+            viewer.show([env.render()], [label], status=status, panel=panel, pads=[pad])
             viewer.tick(speed * 60)
             if a.frames and frame >= a.frames:
                 break

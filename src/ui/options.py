@@ -56,12 +56,16 @@ TRAIN = [
         "first run, 10M+ for overnight. You can type e.g. 250k or 3M. When continuing a run, this is how "
         "many MORE steps.", "steps", 1_000_000, "--timesteps", 1_000_000, values=STEP_SUGGESTIONS),
     Opt("watch", "Show live view", "Open a window showing every emulator while it trains. Keys in that "
-        "window: SPACE pause, H hide screens (trains faster), V change view, F11 fullscreen, ESC close it "
+        "window: SPACE pause, H hide screens (trains faster), V change view, I controller, F11 fullscreen, "
+        "ESC close it "
         "(training goes on).",
         "bool", True, "--watch", False),
     Opt("view", "View", "How the live view lays out the emulators.", "choice", "grid", "--view", "grid",
         choices=VIEW),
     Opt("fullscreen", "Start fullscreen", "Open the window filling the whole screen. While it runs, F11 (or Alt+Enter) switches between fullscreen and a window, and ESC leaves fullscreen.", "bool", False, "--fullscreen", False),
+    Opt("controller", "Show controller", "Draw the console's controller under the big screen and light up the "
+        "buttons the AI is pressing. Press I in the window to show or hide it any time.", "bool", False,
+        "--controller", False),
     Opt("reset_mode", "Restart", "What happens when an instance loses. Sync makes runs easier to compare "
         "side by side; Continuous wastes no time.", "choice", "continuous", "--reset-mode", "continuous",
         choices=RESET),
@@ -108,6 +112,9 @@ WATCH = [
     Opt("view", "View", "How the window lays out the instances.", "choice", "spotlight", "--view", "grid",
         choices=VIEW),
     Opt("fullscreen", "Start fullscreen", "Open the window filling the whole screen. While it runs, F11 (or Alt+Enter) switches between fullscreen and a window, and ESC leaves fullscreen.", "bool", False, "--fullscreen", False),
+    Opt("controller", "Show controller", "Draw the console's controller under the big screen and light up the "
+        "buttons the AI is pressing. Press I in the window to show or hide it any time.", "bool", False,
+        "--controller", False),
     Opt("reset_mode", "Restart", "What happens when an instance loses.", "choice", "continuous",
         "--reset-mode", "continuous", choices=RESET),
     Opt("record", "Record best runs", "Saves a video when an instance beats the best score so far.", "choice",
@@ -134,6 +141,9 @@ PLAY = [
     Opt("speed", "Speed", "1 = normal game speed. You can also change it with + and - while playing.",
         "float", 1.0, "--speed", 1.0, lo=0, hi=16, values=("0.5", "1", "2", "4")),
     Opt("fullscreen", "Start fullscreen", "Open the window filling the whole screen. While it runs, F11 (or Alt+Enter) switches between fullscreen and a window, and ESC leaves fullscreen.", "bool", False, "--fullscreen", False),
+    Opt("controller", "Show controller", "Draw the console's controller under the game and light up the "
+        "buttons you are pressing. Press I in the window to show or hide it any time.", "bool", False,
+        "--controller", False),
     Opt("scale", "Window size", "How much to enlarge the game picture (0 = automatic).", "float", 0, "--scale",
         0, lo=0, hi=10, values=("0", "2", "3", "4"), advanced=True),
 ]

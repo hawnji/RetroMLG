@@ -9,6 +9,7 @@ Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, check
     python -m src.agents.train --config ... --state save-01,save-02  # random one per episode
 
 Watch window keys: SPACE pause training, H hide screens (full speed), V cycle grid/spotlight/solo,
+I show/hide the controller (buttons the AI holds on the big screen),
 F11 or Alt+Enter fullscreen, ESC leave fullscreen / close window (training continues).
 
 Resume (--timesteps = how many MORE steps to train):
@@ -55,8 +56,11 @@ PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=
 class WatchCallback(BaseCallback):
     """Tiled live view of every training env, redrawn at most `fps` times a second."""
 
-    def __init__(self, n_envs: int, fps: float, title: str, view: str = "grid", fullscreen: bool = False):
+    def __init__(self, n_envs: int, fps: float, title: str, view: str = "grid", fullscreen: bool = False,
+                 controller: bool = False, console: str = ""):
         super().__init__()
+        self.controller, self.console = controller, console
+        self.combos, self.pads = None, None
         self.n_envs, self.fps, self.title, self.view = n_envs, fps, title, view
         self.fullscreen = fullscreen
         self.viewer = None
@@ -72,7 +76,10 @@ class WatchCallback(BaseCallback):
         from src.manual.viewer import GridViewer, RateLimiter
         frames = self.training_env.env_method("render")
         self.viewer = GridViewer(self.n_envs, frames[0].shape, self.title, view=self.view,
-                                 fullscreen=self.fullscreen)
+                                 fullscreen=self.fullscreen, controller=self.controller)
+        buttons, table = self.training_env.env_method("button_table", indices=[0])[0]
+        self.combos = None if table is None else np.array(table, dtype=np.int8)
+        self.viewer.set_controller(self.console, buttons)
         self.limiter = RateLimiter(self.fps)
         self._hook_optimizer()
 
@@ -142,8 +149,11 @@ class WatchCallback(BaseCallback):
             sps = self.num_timesteps / max(1e-6, time.perf_counter() - self.t0)
             waiting = f"  waiting {self.held.sum()}/{self.n_envs}" if self.held.any() else ""
             self.frames, self.labels = frames, labels
+            if self.viewer.show_pad and "actions" in self.locals:
+                from src.manual.controller import action_pads
+                self.pads = action_pads(self.locals["actions"], self.combos, self.n_envs)
             self.viewer.show(frames, labels, status=f"steps {self.num_timesteps:,}  {sps:,.0f} steps/s{waiting}",
-                             focus=self.focus, dim=list(self.held))
+                             focus=self.focus, dim=list(self.held), pads=self.pads)
             if self.viewer.closed:
                 self.viewer.close()
         return True
@@ -255,6 +265,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--view", choices=VIEWS, default="grid",
                    help="watch layout: grid, spotlight (best instance large) or solo (best only); V cycles")
     p.add_argument("--fullscreen", action="store_true", help="start the live view fullscreen (F11 or Alt+Enter toggles, ESC leaves)")
+    p.add_argument("--controller", action="store_true",
+                   help="show the controller under the main screen with the buttons being pressed (I toggles)")
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
@@ -388,7 +400,8 @@ def main(argv=None) -> Path:
     if a.stop_file:
         callbacks.append(StopFileCallback(a.stop_file))
     if a.watch:
-        callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}", a.view, a.fullscreen))
+        callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}", a.view, a.fullscreen,
+                                       a.controller, cfg["console"]))
     try:
         model.learn(a.timesteps, callback=CallbackList(callbacks), reset_num_timesteps=model_path is None)
     except KeyboardInterrupt:
