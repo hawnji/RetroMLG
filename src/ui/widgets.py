@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from src.ui.options import Opt, coerce, fmt_steps
+from src.ui.theme import mono_font
 
 
 class Tooltip:
@@ -203,7 +204,7 @@ def text_window(master, title: str, text: str, copy_label: str = "Copy"):
     win = tk.Toplevel(master)
     win.title(title)
     win.transient(master)
-    t = tk.Text(win, height=min(12, text.count("\n") + 3), width=90, wrap="word", font=("Consolas", 10))
+    t = tk.Text(win, height=min(12, text.count("\n") + 3), width=90, wrap="word", font=mono_font(11))
     t.insert("1.0", text)
     t.configure(state="disabled")
     t.pack(fill="both", expand=True, padx=8, pady=8)

@@ -20,6 +20,7 @@ from src.runs import Episodes, load_episodes, rolling_mean
 # Single-series charts: one blue, raw episodes as a light tint, the rolling mean as the solid line.
 SURFACE, TEXT, TEXT_2, GRID = "#ffffff", "#191919", "#666666", "#e8e8e8"
 BLUE, BLUE_LIGHT = "#257de0", "#b9d5f5"
+FONT = "Segoe UI"
 REFRESH_MS = 2000
 
 
@@ -96,21 +97,21 @@ class Chart:
         c.delete("all")
         sx, sy, (x0, x1, lo, hi), (w, h) = self._scale()
         label = self.title + (f"   (line: average of last {self.window} episodes)" if len(self.y) else "")
-        c.create_text(self.PAD_L, 6, anchor="nw", text=label, fill=TEXT, font=("Segoe UI", 10, "bold"))
+        c.create_text(self.PAD_L, 6, anchor="nw", text=label, fill=TEXT, font=(FONT, 10, "bold"))
         for t in nice_ticks(lo, hi, 5):
             y = sy(t)
             c.create_line(self.PAD_L, y, w - self.PAD_R, y, fill=GRID)
-            c.create_text(self.PAD_L - 6, y, anchor="e", text=fmt_num(t), fill=TEXT_2, font=("Segoe UI", 8))
+            c.create_text(self.PAD_L - 6, y, anchor="e", text=fmt_num(t), fill=TEXT_2, font=(FONT, 8))
         for t in nice_ticks(x0, x1, 6):
             c.create_text(sx(t), h - self.PAD_B + 6, anchor="n", text=fmt_num(t), fill=TEXT_2,
-                          font=("Segoe UI", 8))
+                          font=(FONT, 8))
         c.create_line(self.PAD_L, h - self.PAD_B, w - self.PAD_R, h - self.PAD_B, fill=TEXT_2)
         if not len(self.y):
-            c.create_text(w / 2, h / 2, text="No finished episodes yet", fill=TEXT_2, font=("Segoe UI", 10))
+            c.create_text(w / 2, h / 2, text="No finished episodes yet", fill=TEXT_2, font=(FONT, 10))
             return
         for s in self.sessions:
             c.create_line(sx(s), self.PAD_T, sx(s), h - self.PAD_B, fill=TEXT_2, dash=(3, 3))
-            c.create_text(sx(s) + 3, self.PAD_T, anchor="nw", text="resumed", fill=TEXT_2, font=("Segoe UI", 8))
+            c.create_text(sx(s) + 3, self.PAD_T, anchor="nw", text="resumed", fill=TEXT_2, font=(FONT, 8))
         stride = max(1, len(self.y) // 3000)
         for xv, yv in zip(self.x[::stride], self.y[::stride]):
             px, py = sx(xv), sy(yv)
@@ -119,7 +120,7 @@ class Chart:
         pts = [v for xv, yv in zip(self.x[::stride], self.avg[::stride]) for v in (sx(xv), sy(yv))]
         if len(pts) >= 4:
             c.create_line(*pts, fill=BLUE, width=2, capstyle="round", joinstyle="round")
-        c.create_text(w - self.PAD_R, 6, anchor="ne", fill=TEXT, font=("Segoe UI", 9),
+        c.create_text(w - self.PAD_R, 6, anchor="ne", fill=TEXT, font=(FONT, 9),
                       text=f"latest avg {self.avg[-1]:.1f}")
 
     def _hover(self, ev):
@@ -137,10 +138,33 @@ class Chart:
         text = f"step {int(self.x[i]):,}\nepisode {i + 1:,}: {self.y[i]:.1f}\navg {self.avg[i]:.1f}"
         tx = px + 10 if px < w - 150 else px - 10
         t = c.create_text(tx, self.PAD_T + 8, anchor="nw" if tx > px else "ne", text=text, fill=TEXT,
-                          font=("Segoe UI", 9), tags="hover")
+                          font=(FONT, 9), tags="hover")
         x_a, y_a, x_b, y_b = c.bbox(t)
         r = c.create_rectangle(x_a - 5, y_a - 4, x_b + 5, y_b + 4, fill=SURFACE, outline=GRID, tags="hover")
         c.tag_lower(r, t)
+
+
+def use_theme(root=None) -> None:
+    """Draw in the launcher's look (RETROMLG_THEME, set by the launcher) when there is one.
+    `root`: a fresh Tk root to style (graphs opened as their own process)."""
+    import os
+    from src.ui import theme
+    global SURFACE, TEXT, TEXT_2, GRID, BLUE, BLUE_LIGHT, FONT
+    if root is not None and os.environ.get("RETROMLG_THEME"):
+        theme.load_fonts()
+        theme.apply(root, os.environ["RETROMLG_THEME"])
+    t = theme.current
+    if t is None:
+        return
+    SURFACE, TEXT, TEXT_2, GRID = t.panel, t.fg, t.muted, t.field
+    BLUE, BLUE_LIGHT = t.link, _mix(t.link, t.panel, 0.35)
+    FONT = theme.font(t.body)[0]
+
+
+def _mix(a: str, b: str, k: float) -> str:
+    """Colour k of the way from b to a (hex strings)."""
+    ca, cb = (tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in (a, b))
+    return "#" + "".join(f"{round(y + (x - y) * k):02x}" for x, y in zip(ca, cb))
 
 
 class GraphWindow:
@@ -151,6 +175,7 @@ class GraphWindow:
         from tkinter import ttk
         self.run = Path(run)
         self.win = tk.Toplevel(master) if master is not None else tk.Tk()
+        use_theme(self.win if master is None else None)
         self.win.title(f"RetroMLG graphs: {self.run.parent.name}/{self.run.name}")
         self.win.configure(bg=SURFACE)
         self.win.minsize(560, 420)

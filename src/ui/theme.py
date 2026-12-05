@@ -6,6 +6,7 @@ AddFontResourceEx on Windows, fontconfig on Linux. If a font can't load, Tk fall
 """
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,10 +39,14 @@ class Theme:
     log_fg: str
     tip_bg: str
     tip_fg: str
-    body: tuple      # (family, size)
-    body_bold: tuple
-    title: tuple     # wordmark + tab labels
-    tab: tuple
+    ok: str          # "Saved." and other good news
+    err: str         # problems in a form
+    warn: str        # the warning sign on error popups
+    note_bg: str     # "What to do next" / "How to fix it" boxes
+    body: tuple      # (family, size[, "bold"]) or a list of those: the first installed family wins
+    body_bold: tuple | list
+    title: tuple | list  # wordmark and window headings
+    tab: tuple | list    # tab labels and the main buttons
     mono: tuple
     wordmark: str = "RetroMLG"
     stripe: str | None = None  # thin band under the header
@@ -58,7 +63,8 @@ THEMES: dict[str, Theme] = {
         accent="#FF4FA3", accent_fg="#1A0B16", accent_hover="#FF7DBB",
         button="#352F63", button_fg="#E9E5FF", button_hover="#463F80",
         link="#4FE3F0", log_bg="#0C0A18", log_fg="#7CF7C8", tip_bg="#2E2952", tip_fg="#F2EFFF",
-        body=("Chakra Petch", 10), body_bold=("Chakra Petch SemiBold", 10),
+        ok="#7CF7C8", err="#FF6B8B", warn="#FFD84A", note_bg="#2E2952",
+        body=("Chakra Petch", 10), body_bold=[("Chakra Petch SemiBold", 10), ("Chakra Petch", 10, "bold")],
         title=("Press Start 2P", 14), tab=("Press Start 2P", 8), mono=("VT323", 14),
     ),
     # B: console shell. Warm grey moulded plastic, charcoal label stripe, red like a power switch,
@@ -70,9 +76,11 @@ THEMES: dict[str, Theme] = {
         accent="#C42B36", accent_fg="#FFFFFF", accent_hover="#D84550",
         button="#8F8A9C", button_fg="#FFFFFF", button_hover="#A29DB0",
         link="#5A4FA8", log_bg="#2C302A", log_fg="#C9D6B4", tip_bg="#38373D", tip_fg="#ECEAE5",
-        body=("Barlow", 10), body_bold=("Barlow SemiBold", 10),
+        ok="#2E7D32", err="#B00020", warn="#C77700", note_bg="#D6E3CF",
+        body=("Barlow", 10), body_bold=[("Barlow SemiBold", 10), ("Barlow", 10, "bold")],
         stripe="#C42B36",
-        title=("Barlow Condensed", 20, "bold"), tab=("Barlow Condensed SemiBold", 12), mono=("Share Tech Mono", 10),
+        title=("Barlow Condensed", 20, "bold"),
+        tab=[("Barlow Condensed SemiBold", 12), ("Barlow Condensed", 12, "bold")], mono=("Share Tech Mono", 10),
     ),
     # C: studio. Calm slate for long sessions, a type family designed for legibility, and one
     # coin-yellow button so the next step is never in doubt.
@@ -83,13 +91,39 @@ THEMES: dict[str, Theme] = {
         accent="#F2C14E", accent_fg="#221A05", accent_hover="#F7D27A",
         button="#343E53", button_fg="#DCE2EC", button_hover="#414C64",
         link="#8FB3FF", log_bg="#161B25", log_fg="#B9C3D4", tip_bg="#F2F4F8", tip_fg="#1D2330",
+        ok="#7FD48A", err="#FF7A85", warn="#F2C14E", note_bg="#323B4E",
         body=("Atkinson Hyperlegible", 10), body_bold=("Atkinson Hyperlegible", 10, "bold"),
         title=("Atkinson Hyperlegible", 15, "bold"), tab=("Atkinson Hyperlegible", 10, "bold"),
         mono=("IBM Plex Mono", 9),
     ),
 }
-DEFAULT = "studio"
+DEFAULT = "arcade"
 current: Theme | None = None  # set by apply(); widgets read colours from here
+font = None  # set by apply(): font(spec) -> a Tk font tuple using an installed family
+
+# Colours code used before themes existed, kept for windows opened without apply() (tests, tools).
+_FALLBACK = {"ok": "#2e7d32", "err": "#b00020", "warn": "#c77700", "muted": "#555555", "note_bg": "#eef5ea",
+             "fg": "#000000", "panel": "#ececec", "link": "#3a6ea5"}
+
+
+def color(name: str) -> str:
+    """A colour of the current look, e.g. color("ok") for success messages."""
+    return getattr(current, name) if current else _FALLBACK[name]
+
+
+def heading_font(size: int = 12):
+    """Font for window headings: the look's title face at `size` (pixel fonts get smaller)."""
+    if not current or font is None:
+        return ("TkDefaultFont", size, "bold")
+    fam, base, *rest = font(current.title)
+    if fam == "Press Start 2P":
+        size = max(8, size - 3)
+    return (fam, size, *rest)
+
+
+def names() -> dict[str, str]:
+    """Look key -> name shown in the launcher."""
+    return {k: t.label for k, t in THEMES.items()}
 
 
 def load_fonts() -> None:
@@ -122,8 +156,13 @@ def apply(root, name: str | None = None) -> Theme:
     have = set(tkfont.families(root))
 
     def f(spec):
-        fam, size, *rest = spec
-        return (fam if fam in have else "TkDefaultFont", size, *rest)
+        for cand in spec if isinstance(spec, list) else [spec]:
+            if cand[0] in have:
+                return tuple(cand)
+        fam, size, *rest = spec[-1] if isinstance(spec, list) else spec
+        return ("TkDefaultFont", size, *rest)
+    global font
+    font = f
 
     for named, spec in (("TkDefaultFont", t.body), ("TkTextFont", t.body), ("TkMenuFont", t.body),
                         ("TkHeadingFont", t.body_bold)):
@@ -131,7 +170,15 @@ def apply(root, name: str | None = None) -> Theme:
         if fam != "TkDefaultFont":
             tkfont.nametofont(named).configure(family=fam, size=size, weight="bold" if "bold" in rest else "normal")
 
+    os.environ["RETROMLG_THEME"] = t.name  # tasks started from the launcher (graphs) use the same look
     root.configure(background=t.panel)
+    for opt, val in (("*Toplevel.background", t.panel), ("*Text.background", t.field), ("*Text.foreground", t.field_fg),
+                     ("*Text.insertBackground", t.field_fg), ("*Text.selectBackground", t.accent),
+                     ("*Text.selectForeground", t.accent_fg), ("*Text.relief", "flat"),
+                     ("*Text.highlightThickness", 0), ("*Canvas.background", t.panel),
+                     ("*Canvas.highlightThickness", 0),
+                     ("*Label.background", t.panel), ("*Label.foreground", t.fg), ("*Frame.background", t.panel)):
+        root.option_add(opt, val)
     root.option_add("*TCombobox*Listbox.background", t.field)
     root.option_add("*TCombobox*Listbox.foreground", t.field_fg)
     root.option_add("*TCombobox*Listbox.selectBackground", t.accent)
@@ -173,8 +220,13 @@ def apply(root, name: str | None = None) -> Theme:
         s.map(w, fieldbackground=[("readonly", t.field)], foreground=[("readonly", t.field_fg)],
               bordercolor=[("focus", t.link)], selectbackground=[("readonly", t.field)],
               selectforeground=[("readonly", t.field_fg)], background=[("active", t.button_hover)])
-    off, on = _box(root, t, False), _box(root, t, True)
-    root._theme_images = (off, on)  # keep references: Tk drops images Python forgets
+    import tkinter as tk
+    if not hasattr(root, "_theme_images"):  # keep references: Tk drops images Python forgets
+        root._theme_images = (tk.PhotoImage(master=root, width=24, height=16),
+                              tk.PhotoImage(master=root, width=24, height=16))
+    off, on = root._theme_images
+    _box(off, t, False)  # redrawn in place, so a look change updates every tick box
+    _box(on, t, True)
     if "Themed.Checkbutton.indicator" not in s.element_names():
         s.element_create("Themed.Checkbutton.indicator", "image", off, ("selected", on), border=0, sticky="w")
     s.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nswe", "children": [
@@ -195,21 +247,44 @@ def apply(root, name: str | None = None) -> Theme:
         ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
             ("Notebook.label", {"side": "top", "sticky": ""})]})]})])
     s.configure("TNotebook", lightcolor=t.panel, darkcolor=t.panel, bordercolor=t.panel)
-    s.configure("TScrollbar", background=t.button, troughcolor=t.log_bg, arrowcolor=t.fg, bordercolor=t.log_bg)
+    s.configure("Title.TLabel", font=heading_font(14), foreground=t.header_fg if t.name == "arcade" else t.fg)
+    s.configure("Ok.TLabel", foreground=t.ok)
+    s.configure("Err.TLabel", foreground=t.err)
+    s.configure("TLabelframe", background=t.panel, bordercolor=t.border, lightcolor=t.panel, darkcolor=t.panel)
+    s.configure("TLabelframe.Label", background=t.panel, foreground=t.header_fg if t.name == "arcade" else t.fg,
+                font=f(t.body_bold))
+    s.configure("TRadiobutton", background=t.panel, foreground=t.fg, indicatorbackground=t.field,
+                indicatorforeground=t.accent, upperbordercolor=t.border, lowerbordercolor=t.border)
+    s.map("TRadiobutton", background=[("active", t.panel)], indicatorbackground=[("selected", t.field)])
+    s.configure("TSeparator", background=t.border)
+    s.configure("Treeview", background=t.field, fieldbackground=t.field, foreground=t.field_fg, bordercolor=t.border,
+                lightcolor=t.field, darkcolor=t.field, rowheight=24)
+    s.map("Treeview", background=[("selected", t.accent)], foreground=[("selected", t.accent_fg)])
+    s.configure("Treeview.Heading", background=t.button, foreground=t.button_fg, relief="flat",
+                lightcolor=t.button, darkcolor=t.button, bordercolor=t.border, font=f(t.body_bold))
+    s.map("Treeview.Heading", background=[("active", t.button_hover)])
+    for sb in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        s.configure(sb, background=t.button, troughcolor=t.field, arrowcolor=t.fg, bordercolor=t.field,
+                    lightcolor=t.button, darkcolor=t.button, gripcount=0, arrowsize=12)
+        s.map(sb, background=[("active", t.button_hover)])
     return t
 
 
-def _box(root, t: Theme, checked: bool):
-    """A 16x16 tick box drawn pixel by pixel (no image files to bundle)."""
-    import tkinter as tk
+def _box(img, t: Theme, checked: bool) -> None:
+    """Draw a 16x16 tick box (plus 8px gap) pixel by pixel into `img` (no image files to bundle)."""
     n = 16
-    img = tk.PhotoImage(master=root, width=n + 8, height=n)
     img.put(t.panel, to=(0, 0, n + 8, n))
     img.put(t.accent if checked else t.border, to=(0, 0, n, n))
     if not checked:
         img.put(t.field, to=(2, 2, n - 2, n - 2))
-        return img
-    tick = [(4, 8), (5, 9), (6, 10), (7, 9), (8, 8), (9, 7), (10, 6), (11, 5)]
-    for x, y in tick:
+        return
+    for x, y in [(4, 8), (5, 9), (6, 10), (7, 9), (8, 8), (9, 7), (10, 6), (11, 5)]:
         img.put(t.accent_fg, to=(x, y, x + 2, y + 2))
-    return img
+
+
+def mono_font(size: int = 10):
+    """Fixed-width font for logs and copyable details."""
+    if not current or font is None:
+        return ("Consolas", size - 1)
+    fam, base, *rest = font(current.mono)
+    return (fam, base + size - 10, *rest) if fam != "TkDefaultFont" else ("TkFixedFont", size - 1)

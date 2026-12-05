@@ -24,6 +24,9 @@ for pkg in ("stable_retro", "pygame", "stable_baselines3", "imageio_ffmpeg", "tk
     binaries += b
     hidden += h
 
+# launcher fonts (src/ui/theme.py loads them from next to the module)
+datas += [(os.path.join(ROOT, "src", "ui", "fonts"), os.path.join("src", "ui", "fonts"))]
+
 for dist in ("stable-baselines3", "gymnasium", "stable-retro", "torch", "numpy", "pygame", "imageio-ffmpeg"):
     datas += copy_metadata(dist)
 

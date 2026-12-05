@@ -143,7 +143,8 @@ class Launcher:
         from src.config import RUNS_DIR
         from src.ui import options
         from src.ui.store import Store
-        from src.ui.widgets import OptionForm, help_icon, tip
+        from src.ui import theme
+        from src.ui.widgets import ChoiceBox, OptionForm, help_icon, tip
         self.tk, self.ttk = tk, ttk
         self.store = store or Store()
         self.procs: list[tuple[str, subprocess.Popen, Path | None]] = []
@@ -153,7 +154,7 @@ class Launcher:
         import queue
         self.ui_queue: queue.Queue = queue.Queue()
         self.root = root = self._make_root()
-        from src.ui import theme
+        theme.load_fonts()
         self.theme = theme.apply(root, os.environ.get("RETROMLG_THEME") or self.store.get("theme"))
         from src.version import version_string
         self.version = version_string()
@@ -196,8 +197,10 @@ class Launcher:
             side="left")
         self.drop_hint = ttk.Label(head, text="", style="HeaderMuted.TLabel")
         self.drop_hint.pack(anchor="w", pady=(8, 4))
+        self.stripe = tk.Frame(root, height=4)
         if self.theme.stripe:
-            tk.Frame(root, height=4, background=self.theme.stripe).pack(fill="x")
+            self.stripe.configure(background=self.theme.stripe)
+            self.stripe.pack(fill="x")
 
         tabs = self.tabs = ttk.Notebook(root)
         tabs.pack(fill="x")
@@ -271,15 +274,20 @@ class Launcher:
         self.version_label = ttk.Label(bar, text=f"v{self.version}", style="Muted.TLabel")
         self.version_label.pack(side="right")
         tip(self.version_label, "RetroMLG version. Mention it when you report a problem.")
+        looks = theme.names()
+        self.look = ChoiceBox(bar, looks, value=self.theme.name, width=13,
+                              on_change=lambda: self.set_look(self.look.value))
+        self.look.pack(side="right", padx=(0, 10))
+        tip(self.look, "How the launcher looks. Changes right away; windows that are already open keep the "
+                       "old look until you reopen them.")
+        ttk.Label(bar, text="Look", style="Muted.TLabel").pack(side="right", padx=(0, 6))
         self.status = ttk.Label(bar, text="")
         self.status.pack(side="right", padx=8)
 
-        th = self.theme
-        self.log = tk.Text(root, height=12, wrap="none", state="disabled", font=th.mono, background=th.log_bg,
-                           foreground=th.log_fg, insertbackground=th.log_fg, relief="flat", borderwidth=0,
-                           highlightthickness=0, padx=10, pady=8, selectbackground=th.accent,
-                           selectforeground=th.accent_fg)
+        self.log = tk.Text(root, height=12, wrap="none", state="disabled", relief="flat", borderwidth=0,
+                           highlightthickness=0, padx=10, pady=8)
         self.log.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+        self._style_log()
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<F1>", lambda _e: self.open_help())
@@ -304,6 +312,27 @@ class Launcher:
         root.after(100, self.poll)
 
     # ---- construction helpers ------------------------------------------------------------------------
+    def _style_log(self):
+        from src.ui import theme
+        th = self.theme
+        self.log.configure(font=theme.font(th.mono), background=th.log_bg, foreground=th.log_fg,
+                           insertbackground=th.log_fg, selectbackground=th.accent, selectforeground=th.accent_fg)
+
+    def set_look(self, name: str):
+        """Switch the launcher's look now and remember it."""
+        from src.ui import theme
+        if not name or name == self.theme.name:
+            return
+        self.theme = theme.apply(self.root, name)
+        self.store.set("theme", name)
+        self.store.save()
+        self._style_log()
+        if self.theme.stripe:
+            self.stripe.configure(background=self.theme.stripe)
+            self.stripe.pack(fill="x", before=self.tabs)
+        else:
+            self.stripe.pack_forget()
+
     def _make_root(self):
         try:
             from tkinterdnd2 import TkinterDnD

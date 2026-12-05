@@ -18,6 +18,7 @@ from src.tools.config_edit import (DONE_OPS, NEEDS_VALUE, REWARD_OPS, TYPES, Con
                                    parse_formula, rename_var, save_raw, users_of, var_names)
 from src.ui.options import CURIOSITY
 from src.ui.widgets import ChoiceBox, help_icon, tip
+from src.ui.theme import color
 
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -48,7 +49,7 @@ class Dialog:
         bar.pack(fill="x")
         ttk.Button(bar, text="OK", command=self.ok).pack(side="right")
         ttk.Button(bar, text="Cancel", command=w.destroy).pack(side="right", padx=6)
-        self.err = ttk.Label(bar, foreground="#b00020")
+        self.err = ttk.Label(bar, foreground=color("err"))
         self.err.pack(side="left")
         w.bind("<Return>", lambda _e: self.ok())
         w.bind("<Escape>", lambda _e: w.destroy())
@@ -136,7 +137,7 @@ class CombinedDialog(Dialog):
         self.formula = tk.StringVar(value=format_formula(terms or {}))
         ttk.Entry(b, textvariable=self.formula, width=40).grid(row=2, column=1, sticky="w", padx=6)
         ttk.Label(b, text="Values you can use: " + (", ".join(sorted(self.available)) or "none yet"),
-                  foreground="#555").grid(row=3, column=0, columnspan=2, sticky="w")
+                  foreground=color("muted")).grid(row=3, column=0, columnspan=2, sticky="w")
 
     def result(self):
         name = self.name.get().strip()
@@ -248,7 +249,7 @@ class RewardEditor:
         w.protocol("WM_DELETE_WINDOW", self.close)
         pad = {"padx": 10, "pady": 4}
 
-        ttk.Label(w, text=f"Settings file: {self.path}", foreground="#666").pack(anchor="w", **pad)
+        ttk.Label(w, text=f"Settings file: {self.path}", foreground=color("muted")).pack(anchor="w", **pad)
 
         # 1. RAM values
         f1 = ttk.LabelFrame(w, text=" 1. Values from the game's memory ", padding=6)
@@ -317,11 +318,11 @@ class RewardEditor:
 
         bar = ttk.Frame(w)
         bar.pack(fill="x", padx=10, pady=(4, 10))
-        ttk.Button(bar, text="Save", command=self.save).pack(side="left", ipadx=10)
+        ttk.Button(bar, text="Save", command=self.save, style="Accent.TButton").pack(side="left")
         tip(ttk.Button(bar, text="Save and try it", command=self.save_and_play),
             "Saves, then opens the game so you can play and watch the values (F1) change.").pack(side="left", padx=6)
         ttk.Button(bar, text="Close", command=self.close).pack(side="right")
-        self.msg = ttk.Label(bar, text="", foreground="#2e7d32")
+        self.msg = ttk.Label(bar, text="", foreground=color("ok"))
         self.msg.pack(side="left", padx=10)
         for v in (self.penalty, self.max_steps):
             v.trace_add("write", lambda *_a: self.touch())
@@ -423,7 +424,7 @@ class RewardEditor:
         """Play with the RAM inspector; values exported with F8 are merged in when the game closes."""
         if self.dirty and not self.save(quiet=True):
             return
-        self.msg.configure(text="Playing... press F8 in the inspector to send values here.", foreground="#555")
+        self.msg.configure(text="Playing... press F8 in the inspector to send values here.", foreground=color("muted"))
 
         def done(_code):
             if not self.win.winfo_exists():
@@ -434,7 +435,7 @@ class RewardEditor:
             self.fill()
             self.msg.configure(text=f"Added {len(new)} value(s) from the inspector." if new else
                                "No new values (F8 in the inspector sends your watch list here).",
-                               foreground="#2e7d32")
+                               foreground=color("ok"))
         self.launcher.manual(inspect=True, on_exit=done, game=self.name)
 
     # ---- rules -----------------------------------------------------------------------------------------
@@ -497,7 +498,7 @@ class RewardEditor:
             messagebox.showerror("Can't save", str(e), parent=self.win)
             return False
         self.raw, self.dirty = raw, False
-        self.msg.configure(text="Saved.", foreground="#2e7d32")
+        self.msg.configure(text="Saved.", foreground=color("ok"))
         self.launcher.write(f"Saved rewards for {raw['game']} to {self.path}\n")
         self.launcher.refresh()
         if self.on_saved:

@@ -6,6 +6,8 @@ popup offers to copy it, saying plainly that it only works if the RAM layout is 
 """
 from __future__ import annotations
 
+from src.ui.theme import color, heading_font
+
 
 def pretty(game: str) -> str:
     """'SuperMarioBros-Nes-v0' -> 'Super Mario Bros (NES)'."""
@@ -63,17 +65,19 @@ class CustomGameDialog:
         win.transient(app.root)
         body = ttk.Frame(win, padding=14)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Added as a custom game", font=("TkDefaultFont", 12, "bold")).pack(anchor="w")
+        ttk.Label(body, text="Added as a custom game", font=heading_font(12)).pack(anchor="w")
         ttk.Label(body, text=what, wraplength=480, justify="left").pack(anchor="w", pady=(10, 6))
-        box = tk.Frame(body, background="#eef5ea", padx=10, pady=8)
+        box = tk.Frame(body, background=color("note_bg"), padx=10, pady=8)
         box.pack(fill="x", pady=(2, 8))
-        tk.Label(box, text="What to do next", font=("TkDefaultFont", 9, "bold"), background="#eef5ea").pack(anchor="w")
-        tk.Label(box, text=todo, wraplength=460, justify="left", background="#eef5ea").pack(anchor="w")
-        self.status = ttk.Label(body, text="", foreground="#2e7d32", wraplength=480, justify="left")
+        tk.Label(box, text="What to do next", font=("TkDefaultFont", 9, "bold"),
+                 background=color("note_bg"), foreground=color("fg")).pack(anchor="w")
+        tk.Label(box, text=todo, wraplength=460, justify="left",
+                 background=color("note_bg"), foreground=color("fg")).pack(anchor="w")
+        self.status = ttk.Label(body, text="", foreground=color("ok"), wraplength=480, justify="left")
         self.status.pack(anchor="w")
         bar = ttk.Frame(body)
         bar.pack(fill="x", pady=(6, 0))
-        play = ttk.Button(bar, text="Play it now", command=self.play)
+        play = ttk.Button(bar, text="Play it now", command=self.play, style="Accent.TButton")
         play.pack(side="left", ipadx=6)
         if self.setup:
             self.copy_btn = ttk.Button(bar, text=f"Copy rewards from {pretty(similar).split(' (')[0]}",
@@ -92,7 +96,7 @@ class CustomGameDialog:
         from src.tools.custom_games import copy_config
         out = copy_config(self.similar, self.game)
         if not out:
-            self.status.configure(text="Couldn't find that game's setup any more.", foreground="#b00020")
+            self.status.configure(text="Couldn't find that game's setup any more.", foreground=color("err"))
             return
         name = out.relative_to(CONFIG_DIR).with_suffix("").as_posix()
         self.app.select_game(name)
