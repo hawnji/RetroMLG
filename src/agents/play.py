@@ -18,7 +18,8 @@ Moves are picked the way training picks them (--moves sample, by the AI's odds);
 takes its favourite move instead. A barely trained AI has no clear favourite, so "best" tends to repeat
 one move forever (Mario holding right into the first enemy). The status line shows how sure the AI is.
 
-Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo, ESC quit.
+Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo,
+      F11 or Alt+Enter fullscreen, ESC leave fullscreen / quit.
 """
 from __future__ import annotations
 
@@ -92,6 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--speed", type=float, default=1.0, help="1 = real time, 0 = uncapped")
     p.add_argument("--view", choices=VIEWS, default="grid",
                    help="grid, spotlight (best running instance large) or solo (best only); V cycles")
+    p.add_argument("--fullscreen", action="store_true", help="start the live view fullscreen (F11 or Alt+Enter toggles, ESC leaves)")
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
@@ -137,7 +139,7 @@ def main(argv=None) -> list[float]:
     recorder = BestRecorder(env, vid_dir, formats, fps=60 / cfg["frame_skip"], prefix=prefix, keep=a.record_keep)
     obs = env.reset()
     title = f"RetroMLG play ({model_steps(model_path) or 0:,} steps)"
-    viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, title, view=a.view)
+    viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, title, view=a.view, fullscreen=a.fullscreen)
     speed, finished, ret, steps = a.speed, [], np.zeros(a.n_envs), 0
     last = [0.0] * a.n_envs
     held, focus, rounds = np.zeros(a.n_envs, dtype=bool), 0, 0

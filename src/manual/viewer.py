@@ -4,6 +4,10 @@ Views (V cycles them while running):
   grid       every instance the same size
   spotlight  the best running instance large, the rest small beside it
   solo       only the best running instance
+
+F11 or Alt+Enter switches fullscreen on and off (ESC also leaves it). Fullscreen fills the monitor the
+window is on: the same layout, scaled up as far as it fits (whole-number scaling when that loses
+little space, so pixels stay even), centred with black bars. See src/manual/fullscreen.py.
 """
 from __future__ import annotations
 
@@ -16,8 +20,24 @@ import numpy as np
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
+from src.manual import fullscreen as fs  # noqa: E402
+
 MAX_W, MAX_H = 1600, 960
 VIEWS = ("grid", "spotlight", "solo")
+
+
+def snap_scale(s: float, keep: float = 0.8) -> float:
+    """Whole-number scale when it keeps at least `keep` of the size (crisp, even pixels), else `s`."""
+    whole = math.floor(s)
+    return float(whole) if whole >= 1 and whole / s >= keep else s
+
+
+def is_fullscreen_key(ev) -> bool:
+    """F11, or Alt+Enter."""
+    if ev.type != pygame.KEYDOWN:
+        return False
+    return ev.key == pygame.K_F11 or (ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
+                                      and bool(ev.mod & pygame.KMOD_ALT))
 
 
 def pick_best(returns, active=None, current: int | None = None) -> int:
@@ -36,7 +56,8 @@ def pick_best(returns, active=None, current: int | None = None) -> int:
 
 class GridViewer:
     def __init__(self, n: int, frame_shape: tuple[int, int], title: str = "RetroMLG",
-                 scale: float | None = None, view: str = "grid"):
+                 scale: float | None = None, view: str = "grid", fullscreen: bool = False):
+        fs.make_dpi_aware()
         pygame.init()
         if view not in VIEWS:
             raise ValueError(f"view must be one of {VIEWS}")
@@ -54,6 +75,15 @@ class GridViewer:
         self.notice = ""     # hint drawn at the top of the main tile (e.g. "AI still learning")
         self.panel_w = 0     # width of a text side panel on the right (RAM inspector), 0 = none
         self.keys_enabled = True  # False while a text prompt has the keyboard (SPACE/H/V/ESC ignored)
+        self.fullscreen = fullscreen
+        self.offset = (0, 0)      # where the layout sits on the monitor in fullscreen
+        self._display = None      # the real window surface (self.screen is what we draw on)
+        self._is_fs = False       # whether the window is currently fullscreen
+        self._win_pos = None      # window position to go back to when leaving fullscreen
+        self._hint_until = 0.0
+        self._status = ""
+        self._last = None         # last frames drawn, to repaint at once after a layout change
+        self._fresh = False
         self.set_view(view)
 
     def set_panel(self, width: int) -> None:
@@ -64,11 +94,20 @@ class GridViewer:
     def set_view(self, view: str) -> None:
         """Lay out the window for `view`; rects[i] is where instance i is drawn (None = not shown)."""
         self.view = view
+        if self.fullscreen:
+            dw, dh = self._enter_fullscreen()
+            max_w, max_h, cap, fixed, snap = dw - self.panel_w, dh, 1e9, None, snap_scale
+        else:
+            dpi = fs.dpi_scale()
+            dw, dh = self._desktop()
+            max_w, max_h = min(MAX_W * dpi, dw * 0.92) - self.panel_w, min(MAX_H * dpi, dh * 0.85)
+            cap, fixed, snap = 3.0 * dpi, self.scale, (lambda s: s)
+        max_w, max_h = max(64, max_w), max(64, max_h)
         fw, fh = self.frame_wh
         n = self.n if view == "grid" else 1
         cols = math.ceil(math.sqrt(n))
         rows = math.ceil(n / cols)
-        scale = self.scale or min(3.0, MAX_W / (fw * cols), MAX_H / (fh * rows))
+        scale = fixed or snap(min(cap, max_w / (fw * cols), max_h / (fh * rows)))
         tile = (max(1, int(fw * scale)), max(1, int(fh * scale)))
         win = [tile[0] * cols, tile[1] * rows]
         self.cells = [(i % cols * tile[0], i // cols * tile[1], *tile) for i in range(n)]
@@ -77,19 +116,73 @@ class GridViewer:
             k = self.n - 1
             scols = 1 if k <= 4 else 2
             srows = math.ceil(k / scols)
-            big = (self.scale or min(3.0, MAX_W * 0.75 / fw, MAX_H / fh))
+            big = fixed or snap(min(cap, max_w * 0.75 / fw, max_h / fh))
             bw, bh = int(fw * big), int(fh * big)
-            ss = min(big / 2, bh / (srows * fh), (MAX_W - bw) / (scols * fw))
+            ss = min(big / 2, bh / (srows * fh), (max_w - bw) / (scols * fw))
+            ss = ss if fixed else snap(ss)
             sw, sh = max(1, int(fw * ss)), max(1, int(fh * ss))
             self.cells = [(0, 0, bw, bh)] + [(bw + j % scols * sw, j // scols * sh, sw, sh) for j in range(k)]
             win = [bw + scols * sw, bh]
         self.game_w = win[0]
         if self.panel_w:
             win = [win[0] + self.panel_w, max(win[1], 560)]
-        self.screen = pygame.display.set_mode(tuple(win))
+        if self.fullscreen:
+            if self.panel_w:  # side panel fills the right edge of the monitor, games centred beside it
+                ox = max(0, (dw - self.panel_w - self.game_w) // 2)
+                oy = max(0, (dh - win[1]) // 2)
+                self.cells = [(x + ox, y + oy, w, h) for x, y, w, h in self.cells]
+                self.game_w = max(self.game_w, dw - self.panel_w)
+                win = [self.game_w + self.panel_w, max(win[1], dh)]
+            self.screen = pygame.Surface(tuple(win))
+            self.offset = ((dw - win[0]) // 2, max(0, (dh - win[1]) // 2))
+        else:
+            self._leave_fullscreen()
+            self.screen = self._display = pygame.display.set_mode(tuple(win))
+            self.offset = (0, 0)
+            if self._win_pos:
+                fs.move_window(*self._win_pos)
+                self._win_pos = None
+        self._fresh = True
         self.panel_font = pygame.font.SysFont("consolas,dejavusansmono,menlo,couriernew,monospace", 15)
         self.font = pygame.font.Font(None, max(14, self.cells[-1][3] // 10))
         self.big_font = pygame.font.Font(None, max(16, self.cells[0][3] // 14))
+        self.status_font = pygame.font.Font(None, 22)
+
+    @staticmethod
+    def _desktop() -> tuple[int, int]:
+        w, h = fs.desktop_size()
+        return (w, h) if w >= 320 and h >= 240 else (MAX_W, MAX_H)  # headless/dummy display: no limit
+
+    def _enter_fullscreen(self) -> tuple[int, int]:
+        """Make the window fill its monitor (once); returns the monitor size."""
+        if not self._is_fs:
+            self._win_pos = None
+            r = fs.window_rect()
+            if r:
+                self._win_pos = r[:2]
+            mon = fs.monitor_rect()
+            disp = None
+            if mon:  # Windows: borderless window exactly covering the monitor
+                try:
+                    disp = pygame.display.set_mode(mon[2:], pygame.NOFRAME)
+                    fs.move_window(mon[0], mon[1])
+                except pygame.error:
+                    disp = None
+            if disp is None:
+                disp = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            self._display, self._is_fs = disp, True
+            self._hint_until = time.perf_counter() + 4.0
+            pygame.mouse.set_visible(False)
+        return self._display.get_size()
+
+    def _leave_fullscreen(self) -> None:
+        if self._is_fs:
+            self._is_fs = False
+            pygame.mouse.set_visible(True)
+
+    def toggle_fullscreen(self) -> None:
+        self.fullscreen = not self.fullscreen
+        self.set_view(self.view)
 
     def _rects(self) -> list:
         """Screen rect per instance index for the current view and focus."""
@@ -111,8 +204,13 @@ class GridViewer:
                 self.closed = True
             elif not self.keys_enabled:
                 continue
+            elif is_fullscreen_key(ev):
+                self.toggle_fullscreen()
             elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
-                self.closed = True
+                if self.fullscreen:
+                    self.toggle_fullscreen()  # ESC first leaves fullscreen, a second ESC closes
+                else:
+                    self.closed = True
             elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_SPACE:
                 self.paused = not self.paused
             elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_h:
@@ -135,6 +233,11 @@ class GridViewer:
         `banner` = message across the middle of the game area, with a bar when `progress` (0..1) is given."""
         if focus is not None and 0 <= focus < self.n:
             self.focus = focus
+        if frames:
+            self._last = (frames, labels, dim)
+        elif self._fresh and self._last and not self.hidden:
+            frames, labels, dim = self._last  # layout just changed (e.g. fullscreen while paused): repaint
+        self._fresh = False
         if self.hidden:
             self.screen.fill((0, 0, 0))
             self._text("drawing paused (H) - running at full speed", (8, 8))
@@ -173,7 +276,32 @@ class GridViewer:
                     self.screen.blit(self.panel_font.render(text, True, color), (x0 + 8, y))
                 y += self.panel_font.get_linesize()
         self._set_caption(f"{self.title}  {status}".strip())
+        if self._is_fs:
+            self._present_fullscreen(status)
         pygame.display.flip()
+
+    def _present_fullscreen(self, status: str) -> None:
+        """Put the drawn layout in the middle of the monitor, and show what the title bar would."""
+        disp = pygame.display.get_surface() or self._display
+        disp.fill((0, 0, 0))
+        disp.blit(self.screen, self.offset)
+        W, H = disp.get_size()
+        # title + status (steps, speed...) bottom right: in the black bar if there is room, else over the games
+        img = self.status_font.render(f"{self.title}  {status}".strip(), True, (200, 200, 200))
+        bg = pygame.Surface((img.get_width() + 12, img.get_height() + 6))
+        bg.set_alpha(150)
+        margin = W - self.offset[0] - self.screen.get_width()
+        x = W - bg.get_width() - 6 if margin >= bg.get_width() + 12 else self.offset[0] + self.game_w - bg.get_width() - 6
+        disp.blit(bg, (x, H - bg.get_height() - 6))
+        disp.blit(img, (x + 6, H - bg.get_height() - 3))
+        if time.perf_counter() < self._hint_until:
+            img = self.big_font.render("Fullscreen  -  F11 or ESC for a window", True, (255, 255, 255))
+            bg = pygame.Surface((img.get_width() + 30, img.get_height() + 16))
+            bg.fill((10, 10, 30))
+            bg.set_alpha(210)
+            x = (W - bg.get_width()) // 2
+            disp.blit(bg, (x, 24))
+            disp.blit(img, (x + 15, 32))
 
     def _set_caption(self, caption: str) -> None:
         # Changing the title is a slow, synchronous call on Windows; the status text changes every
@@ -212,6 +340,7 @@ class GridViewer:
         self.pacer.wait(fps)
 
     def close(self) -> None:
+        self._leave_fullscreen()
         pygame.display.quit()
 
 

@@ -9,7 +9,7 @@ Outputs: runs/<game>/<timestamp>/{config.json, args.json, monitor/, logs/, check
     python -m src.agents.train --config ... --state save-01,save-02  # random one per episode
 
 Watch window keys: SPACE pause training, H hide screens (full speed), V cycle grid/spotlight/solo,
-ESC close window (training continues).
+F11 or Alt+Enter fullscreen, ESC leave fullscreen / close window (training continues).
 
 Resume (--timesteps = how many MORE steps to train):
     python -m src.agents.train --resume runs/SuperMarioBros-Nes/20261204-120000 --timesteps 500000
@@ -55,9 +55,10 @@ PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=
 class WatchCallback(BaseCallback):
     """Tiled live view of every training env, redrawn at most `fps` times a second."""
 
-    def __init__(self, n_envs: int, fps: float, title: str, view: str = "grid"):
+    def __init__(self, n_envs: int, fps: float, title: str, view: str = "grid", fullscreen: bool = False):
         super().__init__()
         self.n_envs, self.fps, self.title, self.view = n_envs, fps, title, view
+        self.fullscreen = fullscreen
         self.viewer = None
         self.ep_ret = np.zeros(n_envs)
         self.last_ret = [None] * n_envs
@@ -70,7 +71,8 @@ class WatchCallback(BaseCallback):
     def _on_training_start(self) -> None:
         from src.manual.viewer import GridViewer, RateLimiter
         frames = self.training_env.env_method("render")
-        self.viewer = GridViewer(self.n_envs, frames[0].shape, self.title, view=self.view)
+        self.viewer = GridViewer(self.n_envs, frames[0].shape, self.title, view=self.view,
+                                 fullscreen=self.fullscreen)
         self.limiter = RateLimiter(self.fps)
         self._hook_optimizer()
 
@@ -252,6 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--watch", action="store_true", help="show all envs live in a tiled window")
     p.add_argument("--view", choices=VIEWS, default="grid",
                    help="watch layout: grid, spotlight (best instance large) or solo (best only); V cycles")
+    p.add_argument("--fullscreen", action="store_true", help="start the live view fullscreen (F11 or Alt+Enter toggles, ESC leaves)")
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
@@ -385,7 +388,7 @@ def main(argv=None) -> Path:
     if a.stop_file:
         callbacks.append(StopFileCallback(a.stop_file))
     if a.watch:
-        callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}", a.view))
+        callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}", a.view, a.fullscreen))
     try:
         model.learn(a.timesteps, callback=CallbackList(callbacks), reset_num_timesteps=model_path is None)
     except KeyboardInterrupt:

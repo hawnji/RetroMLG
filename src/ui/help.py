@@ -18,7 +18,8 @@ HOTKEYS: list[tuple[str, list[tuple[str, str]]]] = [
         ("V", "Switch view: grid (all the same size), spotlight (best one big), solo (only the best)"),
         ("+  /  -", "Faster / slower (Watch agent only)"),
         ("0", "As fast as possible (Watch agent only)"),
-        ("ESC", "Close the window (training keeps going in the background)"),
+        ("F11  /  Alt+Enter", "Fullscreen on / off (fills the screen the window is on)"),
+        ("ESC", "Leave fullscreen; otherwise close the window (training keeps going in the background)"),
     ]),
     ("Play yourself: controls", [
         ("Arrow keys", "D-pad"),
@@ -35,7 +36,8 @@ HOTKEYS: list[tuple[str, list[tuple[str, str]]]] = [
         ("+  /  -  /  0", "Faster / slower / as fast as possible"),
         ("F1", "Show or hide the live RAM values (lives, score, ...) of the game's settings"),
         ("F2", "Open or close the RAM inspector (find where the game keeps lives, score, position)"),
-        ("ESC", "Quit"),
+        ("F11  /  Alt+Enter", "Fullscreen on / off"),
+        ("ESC", "Leave fullscreen; otherwise quit"),
     ]),
     ("RAM inspector (after F2)", [
         ("F3", "Start a new search (every memory address is a candidate)"),
