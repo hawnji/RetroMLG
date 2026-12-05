@@ -182,6 +182,11 @@ class RetroMLGEnv(gym.Env):
         sub, self._sub = self._sub, []
         return sub or [self.backend.frame()]
 
+    def button_table(self) -> tuple[list[str], list | None]:
+        """(button names, action -> 0/1 per button table) so a viewer in another process can show which
+        buttons an action holds. The table is None for raw button actions (they are the pad already)."""
+        return list(self.buttons), (self._combos.tolist() if self.action_mode == "discrete" else None)
+
     @property
     def buttons(self) -> list[str]:
         return self.backend.buttons

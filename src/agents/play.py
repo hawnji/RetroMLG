@@ -19,6 +19,7 @@ takes its favourite move instead. A barely trained AI has no clear favourite, so
 one move forever (Mario holding right into the first enemy). The status line shows how sure the AI is.
 
 Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo,
+      I show/hide the controller (buttons the AI holds, big screen only),
       F11 or Alt+Enter fullscreen, ESC leave fullscreen / quit.
 """
 from __future__ import annotations
@@ -40,6 +41,7 @@ from src.tools.video import RECORD_CHOICES, record_formats
 from src.env.vec import MAX_ENVS, make_vec_env
 
 DRAW_FPS = 60  # the screen never needs more than this; faster speeds skip drawing, not stepping
+from src.manual.controller import action_pads  # noqa: E402
 from src.manual.viewer import VIEWS, GridViewer, RateLimiter, pick_best
 
 SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16]
@@ -94,6 +96,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--view", choices=VIEWS, default="grid",
                    help="grid, spotlight (best running instance large) or solo (best only); V cycles")
     p.add_argument("--fullscreen", action="store_true", help="start the live view fullscreen (F11 or Alt+Enter toggles, ESC leaves)")
+    p.add_argument("--controller", action="store_true",
+                   help="show the controller under the main screen with the buttons being pressed (I toggles)")
     p.add_argument("--reset-mode", choices=RESET_MODES, default="continuous",
                    help="continuous: each instance restarts when it fails; sync: all play until they fail, "
                         "then restart together")
@@ -139,7 +143,12 @@ def main(argv=None) -> list[float]:
     recorder = BestRecorder(env, vid_dir, formats, fps=60 / cfg["frame_skip"], prefix=prefix, keep=a.record_keep)
     obs = env.reset()
     title = f"RetroMLG play ({model_steps(model_path) or 0:,} steps)"
-    viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, title, view=a.view, fullscreen=a.fullscreen)
+    viewer = GridViewer(a.n_envs, env.env_method("render")[0].shape, title, view=a.view, fullscreen=a.fullscreen,
+                        controller=a.controller)
+    buttons, table = env.env_method("button_table", indices=[0])[0]
+    combos = None if table is None else np.array(table, dtype=np.int8)
+    viewer.set_controller(cfg["console"], buttons)
+    pads = [None] * a.n_envs
     speed, finished, ret, steps = a.speed, [], np.zeros(a.n_envs), 0
     last = [0.0] * a.n_envs
     held, focus, rounds = np.zeros(a.n_envs, dtype=bool), 0, 0
@@ -176,6 +185,7 @@ def main(argv=None) -> list[float]:
                 c = float(conf.mean())
                 conf_avg = c if conf_avg is None else 0.98 * conf_avg + 0.02 * c
             obs, rew, dones, infos = env.step(act)
+            pads = action_pads(act, combos, a.n_envs)  # held for every frame of the step, as the emulator does
             ret += rew
             steps += 1
             for i in np.flatnonzero(dones):
@@ -205,12 +215,13 @@ def main(argv=None) -> list[float]:
                     frames = [f[min(len(f) - 1, (j + 1) * len(f) // draws - 1)] for f in subs]
                     # Wait first, then show, so the time spent stepping doesn't make frames uneven.
                     viewer.tick(step_fps * draws)
-                    viewer.show(frames, labels, status=status, focus=focus, dim=list(held))
+                    viewer.show(frames, labels, status=status, focus=focus, dim=list(held), pads=pads)
             else:
                 # One picture per step, and never more than 60 a second (fast speeds skip drawing).
                 viewer.tick(step_fps)
                 if limiter.ready():
-                    viewer.show(env.env_method("render"), labels, status=status, focus=focus, dim=list(held))
+                    viewer.show(env.env_method("render"), labels, status=status, focus=focus, dim=list(held),
+                                pads=pads)
             if (a.episodes and len(finished) >= a.episodes) or (a.max_steps and steps >= a.max_steps):
                 break
     finally:

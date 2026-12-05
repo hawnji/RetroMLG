@@ -5,6 +5,9 @@ Views (V cycles them while running):
   spotlight  the best running instance large, the rest small beside it
   solo       only the best running instance
 
+I shows or hides the controller under the main screen (the pad with the buttons held right now), when
+the caller gave it the console's buttons (set_controller). See src/manual/controller.py.
+
 F11 or Alt+Enter switches fullscreen on and off (ESC also leaves it). Fullscreen fills the monitor the
 window is on: the same layout, scaled up as far as it fits (whole-number scaling when that loses
 little space, so pixels stay even), centred with black bars. See src/manual/fullscreen.py.
@@ -23,6 +26,8 @@ import pygame  # noqa: E402
 from src.manual import fullscreen as fs  # noqa: E402
 
 MAX_W, MAX_H = 1600, 960
+PAD_SHARE = 0.3            # controller strip height, as a share of the game area's height
+PAD_MIN, PAD_MAX = 80, 260  # ... in pixels
 VIEWS = ("grid", "spotlight", "solo")
 
 
@@ -56,7 +61,8 @@ def pick_best(returns, active=None, current: int | None = None) -> int:
 
 class GridViewer:
     def __init__(self, n: int, frame_shape: tuple[int, int], title: str = "RetroMLG",
-                 scale: float | None = None, view: str = "grid", fullscreen: bool = False):
+                 scale: float | None = None, view: str = "grid", fullscreen: bool = False,
+                 controller: bool = False):
         fs.make_dpi_aware()
         pygame.init()
         if view not in VIEWS:
@@ -76,6 +82,10 @@ class GridViewer:
         self.panel_w = 0     # width of a text side panel on the right (RAM inspector), 0 = none
         self.keys_enabled = True  # False while a text prompt has the keyboard (SPACE/H/V/ESC ignored)
         self.fullscreen = fullscreen
+        self.pad = None           # ControllerPad, once set_controller() gave the console and buttons
+        self.show_pad = controller  # I toggles
+        self.pad_rect = None      # where the controller is drawn (x, y, w, h), None = not shown
+        self._pads = None         # last pad state per instance
         self.offset = (0, 0)      # where the layout sits on the monitor in fullscreen
         self._display = None      # the real window surface (self.screen is what we draw on)
         self._is_fs = False       # whether the window is currently fullscreen
@@ -85,6 +95,18 @@ class GridViewer:
         self._last = None         # last frames drawn, to repaint at once after a layout change
         self._fresh = False
         self.set_view(view)
+
+    def set_controller(self, console: str, buttons: list[str]) -> None:
+        """Enable the controller overlay (drawn when show_pad is on) for this console's buttons."""
+        from src.manual.controller import ControllerPad
+        self.pad = ControllerPad(console, buttons)
+        if self.show_pad:
+            self.set_view(self.view)
+
+    def toggle_controller(self) -> None:
+        if self.pad is not None:
+            self.show_pad = not self.show_pad
+            self.set_view(self.view)
 
     def set_panel(self, width: int) -> None:
         if width != self.panel_w:
@@ -103,6 +125,9 @@ class GridViewer:
             max_w, max_h = min(MAX_W * dpi, dw * 0.92) - self.panel_w, min(MAX_H * dpi, dh * 0.85)
             cap, fixed, snap = 3.0 * dpi, self.scale, (lambda s: s)
         max_w, max_h = max(64, max_w), max(64, max_h)
+        padded = self.pad is not None and self.show_pad
+        if padded:
+            max_h = max(64, (max_h - PAD_MIN) if max_h * PAD_SHARE < PAD_MIN else max_h / (1 + PAD_SHARE))
         fw, fh = self.frame_wh
         n = self.n if view == "grid" else 1
         cols = math.ceil(math.sqrt(n))
@@ -124,6 +149,13 @@ class GridViewer:
             self.cells = [(0, 0, bw, bh)] + [(bw + j % scols * sw, j // scols * sh, sw, sh) for j in range(k)]
             win = [bw + scols * sw, bh]
         self.game_w = win[0]
+        self.pad_rect = None
+        if padded:
+            # Strip under the games: under the big tile in spotlight/solo, under the whole grid otherwise.
+            ph = int(max(PAD_MIN, min(PAD_MAX, win[1] * PAD_SHARE)))
+            span = self.cells[0][2] if view != "grid" else win[0]
+            self.pad_rect = (0, win[1], span, ph)
+            win[1] += ph
         if self.panel_w:
             win = [win[0] + self.panel_w, max(win[1], 560)]
         if self.fullscreen:
@@ -131,6 +163,9 @@ class GridViewer:
                 ox = max(0, (dw - self.panel_w - self.game_w) // 2)
                 oy = max(0, (dh - win[1]) // 2)
                 self.cells = [(x + ox, y + oy, w, h) for x, y, w, h in self.cells]
+                if self.pad_rect:
+                    x, y, w, h = self.pad_rect
+                    self.pad_rect = (x + ox, y + oy, w, h)
                 self.game_w = max(self.game_w, dw - self.panel_w)
                 win = [self.game_w + self.panel_w, max(win[1], dh)]
             self.screen = pygame.Surface(tuple(win))
@@ -215,6 +250,8 @@ class GridViewer:
                 self.paused = not self.paused
             elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_h:
                 self.hidden = not self.hidden
+            elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_i:
+                self.toggle_controller()
             elif ev.type == pygame.KEYDOWN and ev.key == pygame.K_v and self.n > 1:
                 self.set_view(VIEWS[(VIEWS.index(self.view) + 1) % len(VIEWS)])
         return events
@@ -227,12 +264,15 @@ class GridViewer:
 
     def show(self, frames: list[np.ndarray], labels: list[str] | None = None, status: str = "",
              focus: int | None = None, dim: list[bool] | None = None, panel: list | None = None,
-             banner: str = "", progress: float | None = None) -> None:
+             banner: str = "", progress: float | None = None, pads: list | None = None) -> None:
         """Draw frames. `focus` = instance for the big tile (spotlight/solo); `dim[i]` greys out
         instance i (e.g. finished and waiting in sync mode); `panel` = (text, rgb) lines for the side panel;
-        `banner` = message across the middle of the game area, with a bar when `progress` (0..1) is given."""
+        `banner` = message across the middle of the game area, with a bar when `progress` (0..1) is given;
+        `pads[i]` = buttons instance i holds (0/1 per button, None = nothing), for the controller overlay."""
         if focus is not None and 0 <= focus < self.n:
             self.focus = focus
+        if pads is not None:
+            self._pads = pads
         if frames:
             self._last = (frames, labels, dim)
         elif self._fresh and self._last and not self.hidden:
@@ -265,6 +305,8 @@ class GridViewer:
                 if text:
                     font = self.big_font if big else self.font
                     self._text(text, (x + 4, y + h - font.get_height() - 4), font)
+            if self.pad_rect:
+                self._draw_pad(dim)
         if banner:
             self._banner(banner, progress)
         if self.panel_w:
@@ -279,6 +321,19 @@ class GridViewer:
         if self._is_fs:
             self._present_fullscreen(status)
         pygame.display.flip()
+
+    def _draw_pad(self, dim) -> None:
+        """Controller for the focused instance (the big one; the best one in grid view)."""
+        x, y, w, h = self.pad_rect
+        self.screen.fill((0, 0, 0), self.pad_rect)
+        i = self.focus if self.n > 1 else 0
+        pads = self._pads or []
+        held = dim and i < len(dim) and dim[i]  # finished and waiting: its moves do nothing
+        pad = None if held or i >= len(pads) else pads[i]
+        m = max(4, h // 14)
+        self.pad.draw(self.screen, (x + m, y + m, w - 2 * m, h - 2 * m), pad)
+        if self.n > 1:
+            self._text(f"#{i}", (x + 6, y + 6), self.status_font)
 
     def _present_fullscreen(self, status: str) -> None:
         """Put the drawn layout in the middle of the monitor, and show what the title bar would."""
