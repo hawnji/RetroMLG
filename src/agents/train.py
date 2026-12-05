@@ -64,12 +64,58 @@ class WatchCallback(BaseCallback):
         self.held = np.zeros(n_envs, dtype=bool)
         self.focus = 0
         self.t0 = time.perf_counter()
+        self.frames, self.labels = [], None
+        self.updates, self.update_total, self.update_t = 0, 1, 0.0
 
     def _on_training_start(self) -> None:
         from src.manual.viewer import GridViewer, RateLimiter
         frames = self.training_env.env_method("render")
         self.viewer = GridViewer(self.n_envs, frames[0].shape, self.title, view=self.view)
         self.limiter = RateLimiter(self.fps)
+        self._hook_optimizer()
+
+    def _hook_optimizer(self) -> None:
+        """PPO stops the games every rollout to learn from them, which takes seconds. Without this the
+        window froze for that long (and Windows greyed it out as 'Not Responding'). Every optimizer
+        step now keeps the window alive and shows how far the learning step is."""
+        opt = getattr(getattr(self.model, "policy", None), "optimizer", None)
+        if opt is None or getattr(opt, "_retromlg_hooked", False):
+            return
+        orig = opt.step
+
+        def step(*args, **kwargs):
+            out = orig(*args, **kwargs)
+            self.updates += 1
+            self._learning_tick()
+            return out
+
+        opt.step = step
+        opt._retromlg_hooked = True
+
+    def _on_rollout_end(self) -> None:
+        m = self.model
+        n = getattr(m, "n_steps", 0) * self.n_envs
+        batch = getattr(m, "batch_size", 0) or n
+        self.update_total = max(1, getattr(m, "n_epochs", 1) * -(-n // max(1, batch)))
+        self.updates, self.update_t = 0, 0.0
+        self._learning_tick(force=True)
+
+    def _learning_tick(self, force: bool = False) -> None:
+        v = self.viewer
+        if v is None or v.closed:
+            return
+        now = time.perf_counter()
+        if not force and now - self.update_t < 1 / 20:
+            return
+        self.update_t = now
+        v.poll()
+        if v.closed:
+            v.close()
+            return
+        frac = min(1.0, self.updates / self.update_total)
+        v.show([] if v.hidden else self.frames, self.labels, focus=self.focus,
+               dim=[True] * self.n_envs, status=f"steps {self.num_timesteps:,}  learning {frac:.0%}",
+               banner="Learning from what it just played...", progress=frac)
 
     def _on_step(self) -> bool:
         from src.manual.viewer import pick_best
@@ -93,6 +139,7 @@ class WatchCallback(BaseCallback):
                       if self.last_ret[i] is not None else "") for i in range(self.n_envs)]
             sps = self.num_timesteps / max(1e-6, time.perf_counter() - self.t0)
             waiting = f"  waiting {self.held.sum()}/{self.n_envs}" if self.held.any() else ""
+            self.frames, self.labels = frames, labels
             self.viewer.show(frames, labels, status=f"steps {self.num_timesteps:,}  {sps:,.0f} steps/s{waiting}",
                              focus=self.focus, dim=list(self.held))
             if self.viewer.closed:

@@ -45,7 +45,8 @@ class GridViewer:
         self.scale = scale
         self.title = title
         pygame.display.set_caption(title)
-        self.clock = pygame.time.Clock()
+        self._caption, self._caption_t = title, 0.0
+        self.pacer = FramePacer()
         self.closed = False
         self.paused = False
         self.hidden = False  # 'H' stops drawing (max training speed) but keeps the window responsive
@@ -119,10 +120,18 @@ class GridViewer:
                 self.set_view(VIEWS[(VIEWS.index(self.view) + 1) % len(VIEWS)])
         return events
 
+    def smooth_set(self, limit: int = 4) -> set[int]:
+        """Instances drawn large enough to be worth showing every frame (see take_frames)."""
+        if self.view == "grid":
+            return set(range(self.n)) if self.n <= limit else set()
+        return {self.focus}
+
     def show(self, frames: list[np.ndarray], labels: list[str] | None = None, status: str = "",
-             focus: int | None = None, dim: list[bool] | None = None, panel: list | None = None) -> None:
+             focus: int | None = None, dim: list[bool] | None = None, panel: list | None = None,
+             banner: str = "", progress: float | None = None) -> None:
         """Draw frames. `focus` = instance for the big tile (spotlight/solo); `dim[i]` greys out
-        instance i (e.g. finished and waiting in sync mode); `panel` = (text, rgb) lines for the side panel."""
+        instance i (e.g. finished and waiting in sync mode); `panel` = (text, rgb) lines for the side panel;
+        `banner` = message across the middle of the game area, with a bar when `progress` (0..1) is given."""
         if focus is not None and 0 <= focus < self.n:
             self.focus = focus
         if self.hidden:
@@ -150,6 +159,8 @@ class GridViewer:
                 if text:
                     font = self.big_font if big else self.font
                     self._text(text, (x + 4, y + h - font.get_height() - 4), font)
+        if banner:
+            self._banner(banner, progress)
         if self.panel_w:
             x0 = self.game_w
             self.screen.fill((18, 18, 24), (x0, 0, self.panel_w, self.screen.get_height()))
@@ -158,8 +169,33 @@ class GridViewer:
                 if text:
                     self.screen.blit(self.panel_font.render(text, True, color), (x0 + 8, y))
                 y += self.panel_font.get_linesize()
-        pygame.display.set_caption(f"{self.title}  {status}".strip())
+        self._set_caption(f"{self.title}  {status}".strip())
         pygame.display.flip()
+
+    def _set_caption(self, caption: str) -> None:
+        # Changing the title is a slow, synchronous call on Windows; the status text changes every
+        # frame, so only push it a few times a second.
+        now = time.perf_counter()
+        if caption != self._caption and now - self._caption_t >= 0.25:
+            pygame.display.set_caption(caption)
+            self._caption, self._caption_t = caption, now
+
+    def _banner(self, text: str, progress: float | None) -> None:
+        w, h = self.game_w, self.screen.get_height()
+        img = self.big_font.render(text, True, (255, 255, 255))
+        bw = min(w - 20, max(img.get_width() + 40, w // 2))
+        bh = img.get_height() + (34 if progress is not None else 20)
+        x, y = (w - bw) // 2, (h - bh) // 2
+        bg = pygame.Surface((bw, bh))
+        bg.fill((10, 10, 30))
+        bg.set_alpha(200)
+        self.screen.blit(bg, (x, y))
+        self.screen.blit(img, (x + (bw - img.get_width()) // 2, y + 10))
+        if progress is not None:
+            bar = (x + 20, y + bh - 18, bw - 40, 8)
+            pygame.draw.rect(self.screen, (70, 70, 90), bar)
+            pygame.draw.rect(self.screen, (255, 215, 0),
+                             (bar[0], bar[1], int(bar[2] * max(0.0, min(1.0, progress))), bar[3]))
 
     def _text(self, s: str, pos, font=None) -> None:
         img = (font or self.font).render(s, True, (255, 255, 0))
@@ -170,10 +206,39 @@ class GridViewer:
 
     def tick(self, fps: float) -> None:
         """Throttle to `fps` (0 = uncapped)."""
-        self.clock.tick(fps if fps > 0 else 0)
+        self.pacer.wait(fps)
 
     def close(self) -> None:
         pygame.display.quit()
+
+
+class FramePacer:
+    """Steady frame timing. pygame's Clock.tick sleeps in whole milliseconds and restarts from 'now'
+    each frame, so every late wake-up is added on top (uneven frames, slower than asked, worst on
+    Windows). This keeps a running deadline instead: sleep until just before it, then spin the last
+    bit, so frames land evenly and the average rate is exact."""
+
+    SPIN = 0.0015  # seconds before the deadline when sleeping stops and spinning starts
+
+    def __init__(self):
+        self.deadline = None
+        self.dt = 0.0
+
+    def wait(self, fps: float) -> None:
+        now = time.perf_counter()
+        if fps <= 0:
+            self.deadline = None
+            return
+        dt = 1.0 / fps
+        if self.deadline is None or dt != self.dt or now - self.deadline > 0.1:
+            self.deadline = now  # first frame, speed change, or fell far behind: start over from now
+        self.dt = dt
+        self.deadline += dt
+        left = self.deadline - now
+        if left > self.SPIN:
+            time.sleep(left - self.SPIN)
+        while time.perf_counter() < self.deadline:
+            pass
 
 
 class RateLimiter:
@@ -185,7 +250,8 @@ class RateLimiter:
 
     def ready(self) -> bool:
         now = time.perf_counter()
-        if now - self.last >= self.dt:
+        # 10% slack: a caller paced at exactly `fps` would otherwise miss every other frame on jitter.
+        if now - self.last >= self.dt * 0.9:
             self.last = now
             return True
         return False
