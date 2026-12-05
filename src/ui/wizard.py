@@ -74,8 +74,8 @@ class NewGameWizard:
     # ---- 1. game ----------------------------------------------------------------------------------
     def _page_game(self, installed):
         p = ttk.Frame(self.body)
-        self._text(p, "Pick the ROM file of a game you own. RetroMLG checks it is a version it knows (it needs "
-                      "the exact original dump) and adds it. A .zip works too.")
+        self._text(p, "Pick the ROM file of a game you own (a .zip works too). If it's a version Stable-Retro "
+                      "knows, it comes with a ready-made setup; any other version is added as your own custom game.")
         ttk.Button(p, text="Pick ROM file...", command=self.pick_rom).pack(anchor="w", ipadx=8, ipady=2)
         if self.l.dnd:
             ttk.Label(p, text="(or drag the file onto the main window)", foreground="#777").pack(anchor="w")
@@ -112,8 +112,8 @@ class NewGameWizard:
                 self.installed.set(found[0])
                 self.set_game(found[0])
             else:
-                self.game_msg.configure(text="That file isn't a ROM version RetroMLG knows. See the log in the "
-                                             "main window.", foreground="#b00020")
+                self.game_msg.configure(text="That file isn't a ROM of a console RetroMLG supports. See "
+                                             "the log in the main window.", foreground="#b00020")
         self.l.import_paths(list(files), on_done=done)
 
     def set_game(self, game_id: str):

@@ -55,6 +55,8 @@ RetroMLG teaches an AI to play retro games, and lets you play them yourself.
 
 1. Add a game
    Click 'Add ROMs...' (or drag ROM files onto the window), or use the 'New game wizard...' for a guided setup.
+   Any ROM of a supported console works. Versions RetroMLG doesn't have a setup for become custom games:
+   they start at power-on, so save a start state with F5 and pick it under 'Start at'.
    Airstriker is included for free, so you can try everything straight away.
 
 2. Pick the game in the Game list at the top.
@@ -79,6 +81,7 @@ RetroMLG teaches an AI to play retro games, and lets you play them yourself.
 Where things are saved
    Training runs, checkpoints and best-run videos: the runs folder ('Open runs folder' button).
    Your save states: 'Open save states folder' on the Play yourself tab.
+   Custom games: the custom_games folder next to RetroMLG (delete a game's folder to remove it).
 
 Hover over any button or setting, or its (?) icon, for an explanation.
 """

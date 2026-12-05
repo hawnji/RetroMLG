@@ -57,8 +57,13 @@ folders both work:
 python -m src.tools.import_roms roms/
 ```
 
-Stable-Retro matches them by SHA-1, so the file must be the exact dump it expects
-(e.g. *Super Mario Bros. (World)* for `SuperMarioBros-Nes-v0`).
+Stable-Retro matches them by SHA-1: the exact dump it expects (e.g. *Super Mario Bros. (World)* for
+`SuperMarioBros-Nes-v0`) comes with its RAM map and scenario. **Any other ROM** of a supported console
+(another region, a multicart like *Super Mario Bros. + Duck Hunt*, a hack, homebrew) is added as a
+*custom game* in `custom_games/<Name>-<Console>-v0/` (next to the exe in the Windows build). It plays and
+trains straight away, but boots from power-on and has no rewards: make a start state (F5), then use
+curiosity or set up rewards with the RAM inspector. If the file name looks like a known game that has a
+config, the launcher offers to copy its rewards (only useful if the RAM layout matches: check with F1).
 
 ## Train
 

@@ -24,6 +24,8 @@ def _retro():
         cores = os.path.join(os.path.dirname(stable_retro.__file__), "cores")
         if cores not in os.environ.get("PATH", ""):
             os.environ["PATH"] = cores + os.pathsep + os.environ.get("PATH", "")
+    from src.tools.custom_games import register
+    register(stable_retro)  # ROMs Stable-Retro doesn't know, added as custom games (custom_games/)
     return stable_retro
 
 

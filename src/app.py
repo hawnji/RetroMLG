@@ -128,7 +128,7 @@ def _values(box) -> list[str]:
     return list(box.tk.splitlist(v)) if v else []
 
 
-ROM_FILETYPES = [("ROM files", "*.nes *.sfc *.smc *.md *.gen *.smd *.bin *.gb *.gbc *.gba *.sms *.gg *.zip"),
+ROM_FILETYPES = [("ROM files", "*.nes *.sfc *.smc *.md *.gen *.smd *.bin *.gb *.gbc *.gba *.sms *.gg *.pce *.a26 *.32x *.zip"),
                  ("All files", "*.*")]
 CUSTOM = "(custom)"
 
@@ -660,6 +660,7 @@ class Launcher:
     def import_paths(self, paths: list[str], on_done=None):
         """Import ROM files/folders in a child process, then select the (first) new game."""
         found: list[str] = []
+        custom: list[tuple[str, str | None]] = []  # (game, similar known game) added as custom games
         log: list[str] = []
 
         def line(text):
@@ -667,20 +668,29 @@ class Launcher:
             if text.startswith("IMPORTED_GAME "):
                 found.append(text.split(" ", 1)[1].strip())
                 return False
+            if text.startswith("CUSTOM_GAME "):
+                game, _, similar = text.split(" ", 1)[1].strip().partition("|")
+                custom.append((game, similar or None))
+                return False
             return True
 
         def done(code):
             if found:
                 self.select_game(config_name_for(found[0], list(_values(self.game_box))) or self.game.get())
                 self.write(f"Added: {', '.join(dict.fromkeys(found))}\n")
+                if custom:
+                    from src.ui.custom_game import CustomGameDialog
+                    game, similar = custom[0]
+                    self.select_game(config_name_for(game, list(_values(self.game_box))) or self.game.get())
+                    CustomGameDialog(self, game, similar)
             elif code == 0:
                 from src.ui.errors import Problem
                 self.show_problem(problem=Problem(
-                    "RetroMLG didn't recognize those files",
-                    "None of the files matched a game RetroMLG knows, so nothing was added.",
-                    "RetroMLG needs the exact original ROM of a supported game (for example the 'USA' or 'World' "
-                    "release, unmodified; a .zip is fine). Hacks, translations and 'fixed' versions don't match. "
-                    "Click 'Show details' to see what happened to each file, then try another copy.",
+                    "No games found in those files",
+                    "None of the files could be added as a game, so nothing changed.",
+                    "Pick ROM files of a console RetroMLG supports (NES, SNES, Genesis, Game Boy, GBA, Master System, "
+                    "Game Gear, PC Engine, Atari 2600); a .zip with the ROM inside is fine. Click 'Show details' to "
+                    "see the reason for each file, then try another copy.",
                     "add_roms", "".join(log)))
             if on_done:
                 on_done(found)
