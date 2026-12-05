@@ -153,6 +153,8 @@ class Launcher:
         import queue
         self.ui_queue: queue.Queue = queue.Queue()
         self.root = root = self._make_root()
+        from src.ui import theme
+        self.theme = theme.apply(root, os.environ.get("RETROMLG_THEME") or self.store.get("theme"))
         from src.version import version_string
         self.version = version_string()
         root.title(f"RetroMLG {self.version}")
@@ -162,42 +164,48 @@ class Launcher:
         self.cur_game: str | None = None  # game whose settings the form shows (for per-game memory)
 
         pad = {"padx": 8, "pady": 4}
-        # --- game row ------------------------------------------------------------------------------
-        top = ttk.Frame(root)
-        top.pack(fill="x", **pad)
-        ttk.Label(top, text="Game", font=("TkDefaultFont", 10, "bold")).pack(side="left")
+        # --- header band: wordmark, game + start state, game buttons -------------------------------
+        head = ttk.Frame(root, style="Header.TFrame", padding=(14, 12, 14, 4))
+        head.pack(fill="x")
+        brand = ttk.Frame(head, style="Header.TFrame")
+        brand.pack(fill="x")
+        ttk.Label(brand, text=self.theme.wordmark, style="Wordmark.TLabel").pack(side="left")
+        tip(ttk.Button(brand, text="New game wizard...", command=self.open_wizard, style="Header.TButton"),
+            "Step-by-step: add a ROM, make a starting save state, set up rewards, start training.").pack(side="right")
+        tip(ttk.Button(brand, text="Edit rewards...", command=self.open_reward_editor, style="Header.TButton"),
+            "What the AI gets points for, and when a try ends, for the selected game.").pack(side="right", padx=6)
+        tip(ttk.Button(brand, text="Add ROMs...", command=self.add_roms, style="Header.TButton"),
+            "Pick ROM files (or a .zip) to add games. You can also drag ROM files onto this window.").pack(
+            side="right")
+        top = ttk.Frame(head, style="Header.TFrame")
+        top.pack(fill="x", pady=(12, 0))
+        ttk.Label(top, text="Game", style="Header.TLabel").pack(side="left")
         self.game = tk.StringVar()
-        self.game_box = ttk.Combobox(top, textvariable=self.game, state="readonly", width=42)
-        self.game_box.pack(side="left", padx=6)
+        self.game_box = ttk.Combobox(top, textvariable=self.game, state="readonly", width=36)
+        self.game_box.pack(side="left", padx=(6, 18))
         self.game_box.bind("<<ComboboxSelected>>", lambda _e: self.on_game_change())
         tip(self.game_box, "Games with rewards set up are listed first. 'retro:' games are imported but have no "
                            "rewards yet: they train on curiosity, or click Edit rewards to set some up.")
-        tip(ttk.Button(top, text="New game wizard...", command=self.open_wizard), "Step-by-step: add a ROM, "
-            "make a starting save state, set up rewards, start training.").pack(side="right")
-        tip(ttk.Button(top, text="Edit rewards...", command=self.open_reward_editor),
-            "What the AI gets points for, and when a try ends, for the selected game.").pack(side="right", padx=4)
-        tip(ttk.Button(top, text="Add ROMs...", command=self.add_roms),
-            "Pick ROM files (or a .zip) to add games. You can also drag ROM files onto this window.").pack(
-            side="right")
-
-        st = ttk.Frame(root)
-        st.pack(fill="x", padx=8)
-        ttk.Label(st, text="Start at").pack(side="left")
+        st = top
+        ttk.Label(st, text="Start at", style="Header.TLabel").pack(side="left")
         self.state = tk.StringVar(value=DEFAULT_STATE)
-        self.state_box = ttk.Combobox(st, textvariable=self.state, state="readonly", width=32)
+        self.state_box = ttk.Combobox(st, textvariable=self.state, state="readonly", width=26)
         self.state_box.pack(side="left", padx=6)
         help_icon(st, "Where each try starts: the game's normal start, a level, or a save state you made with F5 "
-                      "while playing yourself. Used by Train and Play yourself.").pack(side="left")
-        self.drop_hint = ttk.Label(st, text="", foreground="#777")
-        self.drop_hint.pack(side="right")
+                      "while playing yourself. Used by Train and Play yourself.", style="HeaderHelp.TLabel").pack(
+            side="left")
+        self.drop_hint = ttk.Label(head, text="", style="HeaderMuted.TLabel")
+        self.drop_hint.pack(anchor="w", pady=(8, 4))
+        if self.theme.stripe:
+            tk.Frame(root, height=4, background=self.theme.stripe).pack(fill="x")
 
         tabs = self.tabs = ttk.Notebook(root)
-        tabs.pack(fill="x", **pad)
+        tabs.pack(fill="x")
         self.forms: dict[str, OptionForm] = {}
         self.preset_vars: dict = {}
 
         # --- Train -----------------------------------------------------------------------------------
-        t = ttk.Frame(tabs, padding=8)
+        t = ttk.Frame(tabs, padding=(16, 14))
         tabs.add(t, text="  Train  ")
         self._preset_row(t, "train")
         self.forms["train"] = OptionForm(t, options.TRAIN, start_row=1, on_change=lambda: self._customised("train"),
@@ -215,7 +223,7 @@ class Launcher:
         self._buttons(t, r, ("Start training", self.train), ("Show command", lambda: self.show_command("train")))
 
         # --- Watch -----------------------------------------------------------------------------------
-        w = ttk.Frame(tabs, padding=8)
+        w = ttk.Frame(tabs, padding=(16, 14))
         tabs.add(w, text="  Watch agent  ")
         self._preset_row(w, "watch")
         self.run = tk.StringVar()
@@ -235,10 +243,10 @@ class Launcher:
                       ("Show command", lambda: self.show_command("watch")))
 
         # --- Play yourself ---------------------------------------------------------------------------
-        m = ttk.Frame(tabs, padding=8)
+        m = ttk.Frame(tabs, padding=(16, 14))
         tabs.add(m, text="  Play yourself  ")
         self._preset_row(m, "play")
-        ttk.Label(m, justify="left", foreground="#444", text=(
+        ttk.Label(m, justify="left", style="Muted.TLabel", text=(
             "Arrows = D-pad, Z = B, X = A, Enter = START, Right Shift = SELECT\n"
             "R reset, SPACE pause, +/- speed, F1 show RAM values, ESC quit\n"
             "F5 save state (then pick it under Start at), F9 load last save, F2 RAM inspector")).grid(
@@ -260,14 +268,18 @@ class Launcher:
             "Re-scan games, runs and save states.").pack(side="left")
         tip(ttk.Button(bar, text="Help (F1)", command=self.open_help),
             "Getting started, every hotkey, and the version number.").pack(side="left", padx=6)
-        self.version_label = ttk.Label(bar, text=f"v{self.version}", foreground="#888")
+        self.version_label = ttk.Label(bar, text=f"v{self.version}", style="Muted.TLabel")
         self.version_label.pack(side="right")
         tip(self.version_label, "RetroMLG version. Mention it when you report a problem.")
         self.status = ttk.Label(bar, text="")
         self.status.pack(side="right", padx=8)
 
-        self.log = tk.Text(root, height=12, wrap="none", state="disabled", font=("Consolas", 9))
-        self.log.pack(fill="both", expand=True, **pad)
+        th = self.theme
+        self.log = tk.Text(root, height=12, wrap="none", state="disabled", font=th.mono, background=th.log_bg,
+                           foreground=th.log_fg, insertbackground=th.log_fg, relief="flat", borderwidth=0,
+                           highlightthickness=0, padx=10, pady=8, selectbackground=th.accent,
+                           selectforeground=th.accent_fg)
+        self.log.pack(fill="both", expand=True, padx=8, pady=(4, 8))
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<F1>", lambda _e: self.open_help())
@@ -327,8 +339,8 @@ class Launcher:
         f = self.ttk.Frame(parent)
         f.grid(row=row, column=0, columnspan=3, sticky="w", pady=(8, 2))
         for i, (text, cmd) in enumerate(buttons):
-            b = self.ttk.Button(f, text=text, command=cmd)
-            b.pack(side="left", padx=(0 if i == 0 else 6, 0), ipadx=8 if i == 0 else 0, ipady=3 if i == 0 else 0)
+            b = self.ttk.Button(f, text=text, command=cmd, style="Accent.TButton" if i == 0 else "TButton")
+            b.pack(side="left", padx=(0 if i == 0 else 10, 0))
 
     def _preset_row(self, parent, tab):
         from src.ui.widgets import tip

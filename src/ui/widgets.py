@@ -34,8 +34,12 @@ class Tooltip:
         self.tip = tw = tk.Toplevel(self.widget)
         tw.wm_overrideredirect(True)
         tw.wm_geometry(f"+{x}+{y}")
-        tk.Label(tw, text=self.text, justify="left", wraplength=self.wrap, background="#ffffe0",
-                 relief="solid", borderwidth=1, padx=6, pady=4).pack()
+        from src.ui import theme
+        t = theme.current
+        tk.Label(tw, text=self.text, justify="left", wraplength=self.wrap,
+                 background=t.tip_bg if t else "#ffffe0", foreground=t.tip_fg if t else "#000000",
+                 relief="solid" if not t else "flat", borderwidth=1 if not t else 0,
+                 padx=10 if t else 6, pady=7 if t else 4).pack()
 
     def _hide(self, _e=None):
         self._cancel()
@@ -49,9 +53,9 @@ def tip(widget, text: str):
     return widget
 
 
-def help_icon(parent, text: str):
+def help_icon(parent, text: str, style: str = "Help.TLabel"):
     """A little (?) that explains on hover."""
-    lab = ttk.Label(parent, text="(?)", foreground="#3a6ea5", cursor="question_arrow")
+    lab = ttk.Label(parent, text="(?)", style=style, cursor="question_arrow")
     Tooltip(lab, text)
     return lab
 
