@@ -44,6 +44,11 @@ def main(argv=None):
         app.root.update()
     print(f"help ok: version {app.version}")
     hw.win.destroy()
+    from src.ui.custom_game import CustomGameDialog
+    cd = CustomGameDialog(app, "SuperMarioBrosDuckHunt-Nes-v0", "SuperMarioBros-Nes-v0")
+    app.root.update()
+    print("custom game popup ok")
+    cd.win.destroy()
     dlg = app.show_problem("Traceback (most recent call last):\nRomMissingError: No ROM for 'Test-Nes'. x")
     dlg.toggle_details()
     app.root.update()

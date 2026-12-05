@@ -45,6 +45,13 @@ RULES: list[tuple[str, str, str, str, str | None]] = [
      "Click 'Add ROMs...' and pick your own copy of the game (a .zip is fine), or drag the file onto the "
      "launcher window. It has to be the original, unmodified ROM.",
      "add_roms"),
+    (r"Could not load ROM",
+     "The emulator couldn't start this game",
+     "The game's ROM file was added, but the emulator refused to start it. The file may be damaged, belong to "
+     "a different console, or use a special cartridge chip the emulator doesn't support.",
+     "Try another copy of the game with 'Add ROMs...'. To remove the broken one, delete its folder inside the "
+     "custom_games folder next to RetroMLG, then click 'Refresh lists'.",
+     "add_roms"),
     (r"save state '(?P<state>[^']+)' not found",
      "Save state not found",
      "The start point '{state}' doesn't exist any more (it may have been deleted or renamed).",

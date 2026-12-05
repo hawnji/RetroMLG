@@ -156,7 +156,7 @@ def test_import_single_files_and_zips(tmp_path, capsys):
         z.write(tmp_path / "air.md", "inner/air.md")
     res = import_roms.import_paths([tmp_path / "air.md", tmp_path / "junk.nes", tmp_path / "air.zip"])
     assert [g for _f, g in res["imported"]] == ["Airstriker-Genesis-v0"] * 2
-    assert [p.name for p in res["unknown"]] == ["junk.nes"]
+    assert [f for f, _why in res["unknown"]] == ["junk.nes"] and "iNES header" in res["unknown"][0][1]
     import_roms.main([str(tmp_path / "air.md")])
     assert "IMPORTED_GAME Airstriker-Genesis-v0" in capsys.readouterr().out
 
