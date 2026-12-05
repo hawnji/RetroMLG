@@ -22,6 +22,9 @@ The main window
   a start state with F5 and use curiosity or Edit rewards. A popup explains the steps.
 - Edit rewards...: what the AI gets points for and when a try ends, as a form. "Find values by
   playing..." opens the game with the RAM inspector to find lives/score/position (F8 sends them back).
+  "Find rewards for me..." does that for you: play a minute (or let it press random buttons), then tick
+  the score, progress and lives it found, or click "Pick for me". "Find rewards by itself" on the Train
+  tab does the same automatically before training a game that has no rewards yet.
 - Start at: the game's normal start, a level, or a save state you made with F5 while playing.
 - Train tab: pick a Preset (Quick test, Normal run, Watch it learn, Overnight training) or set things
   yourself, then Start training. "More options" has the fine-tuning settings. "Continue from" keeps

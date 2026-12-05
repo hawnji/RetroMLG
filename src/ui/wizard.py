@@ -183,9 +183,17 @@ class NewGameWizard:
         row = ttk.Frame(p)
         row.pack(anchor="w", pady=4)
         ttk.Radiobutton(row, text="Set up rewards:", value="rules", variable=self.reward_mode).pack(side="left")
+        tip(ttk.Button(row, text="Find rewards for me...", command=self.find_rewards),
+            "Spots the score, how far you got and your lives in the game's memory while you play (or while it "
+            "presses random buttons), then you tick which ones to use.").pack(side="left", padx=6)
         tip(ttk.Button(row, text="Open reward editor...", command=self.edit_rewards),
             "A form for what the AI gets points for. 'Find values by playing' in there opens the RAM inspector "
-            "to find lives, score or position.").pack(side="left", padx=6)
+            "to find lives, score or position.").pack(side="left")
+        tip(ttk.Radiobutton(p, text="Let the AI find rewards by itself when training starts (best guess)",
+                            value="auto", variable=self.reward_mode),
+            "Before training, it presses random buttons for a moment, guesses the score, progress and lives, and "
+            "saves them as rewards (marked 'found automatically' in Edit rewards). Curiosity stays on in case a "
+            "guess is wrong.").pack(anchor="w")
         self.rules_msg = ttk.Label(p, justify="left", foreground=color("muted"), wraplength=560)
         self.rules_msg.pack(anchor="w", pady=10)
         return p
@@ -210,6 +218,12 @@ class NewGameWizard:
             self.rules_msg.configure(text="This game's rewards:\n  " + "\n  ".join(rules))
         else:
             self.rules_msg.configure(text="No rewards set up yet.")
+
+    def find_rewards(self):
+        self.reward_mode.set("rules")
+        self.l.select_game(self.config_name)
+        self.l.open_reward_finder(self.config_name,
+                                  on_saved=lambda _n: self.win.winfo_exists() and self._enter_rewards())
 
     def edit_rewards(self):
         self.reward_mode.set("rules")
@@ -237,7 +251,9 @@ class NewGameWizard:
     def _enter_train(self):
         from src.config import AUTO_PREFIX
         name = self.config_name or "?"
-        cur = "curiosity" if self.reward_mode.get() == "curiosity" or not self._rules() else "your rewards"
+        mode = self.reward_mode.get()
+        cur = "rewards it finds by itself (+ curiosity)" if mode == "auto" and not self._rules() else \
+            "curiosity" if mode == "curiosity" or not self._rules() else "your rewards"
         self.summary.configure(text=f"Game: {name}\nStarts at: {self.l.state.get()}\nLearns from: {cur}" +
                                ("\n(The game appears as retro:... in the list until it has a settings file.)"
                                 if name.startswith(AUTO_PREFIX) else ""))
@@ -248,8 +264,9 @@ class NewGameWizard:
             self.l.state.set(self.state_box.get())
         self.l.apply_preset("train", self.preset.get())
         self.l.resume_run.set("New run")
-        self.l.forms["train"].widgets["curiosity"].value = "only" if self.reward_mode.get() == "curiosity" \
-            else "game"
+        mode = self.reward_mode.get()
+        self.l.forms["train"].widgets["curiosity"].value = "only" if mode == "curiosity" else "game"
+        self.l.forms["train"].vars["auto_rewards"].set(mode == "auto")
         self.l.tabs.select(0)
         self.win.destroy()
         self.l.train()

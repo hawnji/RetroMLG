@@ -25,6 +25,7 @@ opens the same launcher. Everything works from buttons; hover over any setting f
 - **Edit rewards...**: a form for the game's config: RAM values (with *Find values by playing...*, which opens
   the RAM inspector), reward rules in plain words ("When lives goes down: -25 points"), end-of-try conditions,
   curiosity. Saves `configs/<console>/<Game>.json` (keeps a `.bak` of the original).
+  *Find rewards for me...* spots the score, progress and lives itself (see "Reward finder" below).
 - **Train / Watch agent / Play yourself** tabs expose every command-line option, with built-in presets
   (*Quick test*, *Normal run*, *Watch it learn*, *Overnight training*; *Watch best*, *Fast replay*...) and
   *Save as preset...* for your own. Rarely-needed options sit under *More options*. *Show command* shows the
@@ -113,6 +114,33 @@ python -m src.agents.train --config nes/SuperMarioBros-Nes --curiosity mix      
 - `--curiosity-coef` scales the novelty bonus (default 1). The bonus is normalised, so 0.1 to 1 works for most games in `mix`.
 - `monitor/` and `rollout/ep_rew_mean` still log the game's own config reward, so you can see whether exploring helps. The novelty side is logged as `rnd/int`, `rnd/int_raw` and `rnd/loss`; its state is saved as `rnd.pt` and reloaded by `--resume`.
 - The launcher lists imported games without a config as `retro:...` and has a Curiosity option on the Train tab.
+
+### Reward finder (score, progress and lives found for you)
+
+`src/rewards/auto_find.py` records the game's RAM every frame, either while you play (*Play to show it*) or
+while random buttons are pressed (*Let it explore by itself*), plus a short run with no buttons pressed so values
+that change on their own (timers) are left out. It then ranks:
+
+- **score**: only ever goes up, in round jumps (10, 50, 200), also as decimal digits per byte (`d6`);
+- **progress**: keeps reaching new highs while a direction is held and goes on for screens; a page + position
+  pair like Mario's `x_page * 256 + x_screen` is found by matching the page's +1 with the position wrapping;
+- **lives**: a small number that drops by exactly 1 a few times (bonus when the game ends at its lowest or the
+  player is sent back at the same moment). Countdowns that tick at a fixed rate are left out;
+- **level** (never picked automatically): goes up by exactly 1 a few times and stays.
+
+Suggest and confirm: the launcher shows each guess with a graph and how sure it is; tick and *Add ticked
+rewards*. Fully automatic: *Pick for me*, the wizard's "find rewards by itself" choice, or `train --auto-rewards`
+(only for a game with no reward rules). Automatic picks are marked `"auto": true` and use the `record` op
+(points only for beating this try's best, clipped per step), so going back and forth can't be farmed, and
+curiosity is set to `mix` in case a guess is wrong. On Airstriker, the user's Mario and Sonic, random play
+alone finds the same score/lives/position addresses as the hand-made configs (Mario: `0x07DD d6`, `0x075A`,
+and the camera's or Mario's page + x; Sonic: `0xD008` x and `0xFE26` score).
+
+```bash
+python -m src.app find-rewards --config nes/SuperMarioBros-Nes                  # suggestions only
+python -m src.app find-rewards --config nes/SuperMarioBros-Nes --apply auto     # and write the sure ones
+python -m src.agents.train --config retro:Airstriker-Genesis-v0 --auto-rewards
+```
 
 Outputs go to `runs/<game>/<timestamp>/`: `config.json` (snapshot), `args.json`, `monitor/` (per-env episode CSVs),
 `logs/` (progress.csv + TensorBoard: `tensorboard --logdir runs`), `checkpoints/`, `final_model.zip`.
@@ -204,7 +232,8 @@ Create `configs/<console>/<Game>.json`. `game` is the Stable-Retro id (`python -
 }
 ```
 
-Rule ops: `delta`, `increase`, `decrease`, `eq ne lt le gt ge` (with `value`), `in` (with `values`).
+Rule ops: `delta`, `record` (points past this try's best), `increase`, `decrease`, `eq ne lt le gt ge` (with
+`value`), `in` (with `values`).
 
 ## Layout
 
@@ -215,6 +244,8 @@ src/env/pyboy_backend.py   planned
 src/env/vec.py             1..16 parallel envs
 src/rewards/from_ram.py    reward/done from RAM rules
 src/rewards/curiosity.py   RND curiosity bonus (VecEnv wrapper)
+src/rewards/auto_find.py   reward finder: guesses score/progress/lives from recorded RAM
+src/tools/find_rewards.py  `find-rewards` command (random exploration + analysis)
 src/agents/train.py        PPO training
 src/agents/play.py         run a trained agent
 src/runs.py                run dirs: saved models/checkpoints, episode history

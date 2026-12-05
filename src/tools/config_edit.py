@@ -32,6 +32,7 @@ TYPES = {
 # reward rule op -> how the editor says it
 REWARD_OPS = {
     "delta": "changes (points for each unit it moves)",
+    "record": "beats its best (points for each unit past it)",
     "increase": "goes up",
     "decrease": "goes down",
     "eq": "equals",
@@ -42,7 +43,7 @@ REWARD_OPS = {
     "ge": "is at least",
     "in": "is one of",
 }
-DONE_OPS = {**{k: v for k, v in REWARD_OPS.items() if k != "delta"},
+DONE_OPS = {**{k: v for k, v in REWARD_OPS.items() if k not in ("delta", "record")},
             "stuck": "stops beating its best for (seconds)"}
 NEEDS_VALUE = {"eq", "ne", "lt", "le", "gt", "ge", "stuck"}
 
@@ -70,9 +71,15 @@ def describe_condition(rule: dict) -> str:
 
 
 def describe_rule(rule: dict) -> str:
-    """Reward rule -> sentence, e.g. 'When lives goes down: -25 points'."""
-    if rule["op"] == "delta":
-        s = f"{rule['var']} changes: {_pts(rule.get('scale', 1.0))} per unit"
+    """Reward rule -> sentence, e.g. 'When lives goes down: -25 points'. Rules the reward finder picked by itself
+    say so."""
+    return _describe_rule(rule) + ("   [found automatically]" if rule.get("auto") else "")
+
+
+def _describe_rule(rule: dict) -> str:
+    if rule["op"] in ("delta", "record"):
+        s = f"{rule['var']} changes: {_pts(rule.get('scale', 1.0))} per unit" if rule["op"] == "delta" else \
+            f"{rule['var']} beats its best this try: {_pts(rule.get('scale', 1.0))} per unit past it"
         lo, hi = rule.get("clip") or (None, None)
         if lo is not None and hi is not None:
             s += f" (limited to {_num(lo)} .. {_num(hi)} per step)"

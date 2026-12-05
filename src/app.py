@@ -27,6 +27,7 @@ COMMANDS = {
     "manual": "src.manual.manual_play",
     "import": "src.tools.import_roms",
     "graphs": "src.tools.graphs",
+    "find-rewards": "src.tools.find_rewards",  # the reward finder window runs this
     "video-test": "src.tools.video",  # writes a test MP4 + GIF: checks the bundled encoder works
     "ui-test": "src.ui.selftest",  # opens every launcher window once and closes them (CI smoke test)
 }
@@ -665,8 +666,9 @@ class Launcher:
         ckpt = self._ckpt_value(self.play_ckpt) or "latest"
         self.start(f"watch {self.run.get()} @ {ckpt}", *args)
 
-    def manual(self, inspect: bool | None = None, on_exit=None, game: str | None = None):
-        """Play yourself. `game` (default: the selected one) lets the editor/wizard open their own game."""
+    def manual(self, inspect: bool | None = None, on_exit=None, game: str | None = None, extra: tuple = ()):
+        """Play yourself. `game` (default: the selected one) lets the editor/wizard open their own game. `extra`:
+        more arguments (the reward finder adds --record-trace)."""
         from src.ui import options
         try:
             if game and game != self.game.get():
@@ -678,8 +680,9 @@ class Launcher:
             return
         if inspect and "--inspect" not in args:
             args.append("--inspect")
+        args += list(extra)
         self.remember()
-        self.start(f"play {game}", *args, on_exit=on_exit)
+        return self.start(f"play {game}", *args, on_exit=on_exit)
 
     def open_states(self):
         from src.config import STATES_DIR
@@ -745,6 +748,14 @@ class Launcher:
             self.error("Pick a game first.")
             return None
         return RewardEditor(self, self.game.get(), on_saved=on_saved)
+
+    def open_reward_finder(self, game: str | None = None, on_saved=None):
+        from src.ui.reward_finder import RewardFinder
+        game = game or self.game.get()
+        if not game:
+            self.error("Pick a game first.")
+            return None
+        return RewardFinder(self, game, on_saved=on_saved)
 
     def open_wizard(self):
         from src.ui.wizard import NewGameWizard
