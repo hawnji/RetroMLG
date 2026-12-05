@@ -53,7 +53,8 @@ def test_only_changed_flags_are_passed():
                     "--state", "save-01", "--stop-file", "stop"]
     resumed = options.train_args(s, "nes/Mario", resume="runs/M/1", checkpoint="300000")
     assert resumed[:5] == ["train", "--resume", "runs/M/1", "--checkpoint", "300000"] and "--config" not in resumed
-    assert "--stochastic" in options.watch_args({**options.defaults("watch"), "stochastic": True}, "r")
+    assert "--moves" not in options.watch_args(options.defaults("watch"), "r")  # sampling is the default
+    assert "--moves best" in " ".join(options.watch_args({**options.defaults("watch"), "moves": "best"}, "r"))
 
 
 def test_bad_values_give_readable_errors():

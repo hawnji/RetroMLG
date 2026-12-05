@@ -14,6 +14,10 @@ agent action (--smooth off turns that off).
 
 Each new best episode is saved as video to <run>/videos/watch_* (--record off to disable).
 
+Moves are picked the way training picks them (--moves sample, by the AI's odds); --moves best always
+takes its favourite move instead. A barely trained AI has no clear favourite, so "best" tends to repeat
+one move forever (Mario holding right into the first enemy). The status line shows how sure the AI is.
+
 Keys: SPACE pause, +/- change speed, 0 uncapped, V cycle grid/spotlight/solo, ESC quit.
 """
 from __future__ import annotations
@@ -24,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 import pygame
+import torch
 from stable_baselines3 import PPO
 
 from src.config import load_config
@@ -37,6 +42,37 @@ DRAW_FPS = 60  # the screen never needs more than this; faster speeds skip drawi
 from src.manual.viewer import VIEWS, GridViewer, RateLimiter, pick_best
 
 SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16]
+MOVES = ("sample", "best")
+UNSURE = 0.5  # average chance of its chosen move below this = the AI is still mostly guessing
+
+
+def choose(model, obs, best: bool) -> tuple[np.ndarray, np.ndarray | None]:
+    """The AI's moves, plus the odds it gives its favourite move per instance (how sure it is).
+    Confidence is None for action spaces without simple odds."""
+    with torch.no_grad():
+        dist = model.policy.get_distribution(model.policy.obs_to_tensor(obs)[0])
+        act = dist.get_actions(deterministic=best)
+        probs = getattr(dist.distribution, "probs", None)  # Categorical (button combos) only
+        conf = None if probs is None or probs.dim() != 2 else probs.max(-1).values.cpu().numpy()
+    return act.cpu().numpy(), conf
+
+
+def unsure_notice(conf: float, best: bool) -> str:
+    """Short warning drawn on the main screen while the AI is mostly guessing ("" when it isn't)."""
+    if conf >= UNSURE:
+        return ""
+    tip = "try Pick moves: Like training" if best else "train it longer"
+    return f"AI still learning (sure {conf:.0%}): {tip}"
+
+
+def confidence_note(conf: float, best: bool) -> str:
+    """Status line text: how sure the AI is, with a hint when it is still guessing."""
+    note = f"sure {conf:.0%}"
+    if conf < UNSURE:
+        note += "  still learning: train longer"
+        if best:
+            note += ", or set Pick moves to 'like training'"
+    return note
 
 
 def find_model(run: Path, which: str | None = None) -> Path:
@@ -68,7 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--smooth", choices=("on", "off"), default="on",
                    help="show every frame of the instances drawn large (on), or only one frame per "
                         "agent action (off: lighter, choppier)")
-    p.add_argument("--stochastic", action="store_true", help="sample actions instead of argmax")
+    p.add_argument("--moves", choices=MOVES, default="sample",
+                   help="sample: pick moves by the AI's odds, like training does (default); "
+                        "best: always its favourite move (only good once it is well trained)")
     p.add_argument("--max-steps", type=int, default=0, help="stop after N steps (for tests)")
     return p
 
@@ -90,6 +128,7 @@ def main(argv=None) -> list[float]:
     if a.state:
         cfg["state"] = a.state
     model = PPO.load(model_path, device="cpu")
+    print(f"picking moves: {'always its favourite' if a.moves == 'best' else 'by its odds, like training'}")
     formats = record_formats(a.record)
     env = make_vec_env(cfg, a.n_envs, reset_mode=a.reset_mode, record=bool(formats))
     # Videos go in the run folder (the model's own folder when only --model is given).
@@ -102,6 +141,7 @@ def main(argv=None) -> list[float]:
     speed, finished, ret, steps = a.speed, [], np.zeros(a.n_envs), 0
     last = [0.0] * a.n_envs
     held, focus, rounds = np.zeros(a.n_envs, dtype=bool), 0, 0
+    best, conf_avg = a.moves == "best", None
     fs = cfg["frame_skip"]
     smooth: set[int] = set()
     limiter = RateLimiter(DRAW_FPS)
@@ -129,7 +169,10 @@ def main(argv=None) -> list[float]:
                     if (i in want) != (i in smooth):
                         env.env_method("set_smooth", i in want, indices=[i])
                 smooth = want
-            act, _ = model.predict(obs, deterministic=not a.stochastic)
+            act, conf = choose(model, obs, best)
+            if conf is not None:
+                c = float(conf.mean())
+                conf_avg = c if conf_avg is None else 0.98 * conf_avg + 0.02 * c
             obs, rew, dones, infos = env.step(act)
             ret += rew
             steps += 1
@@ -145,6 +188,9 @@ def main(argv=None) -> list[float]:
             focus = pick_best(ret, ~held, focus)
             labels = [f"#{i} DONE R {last[i]:.1f}" if held[i] else f"#{i} R {r:.1f}" for i, r in enumerate(ret)]
             status = f"speed {'max' if not speed else f'{speed}x'}  episodes {len(finished)}"
+            if conf_avg is not None:
+                status += "  " + confidence_note(conf_avg, best)
+                viewer.notice = unsure_notice(conf_avg, best)
             if a.reset_mode == "sync":
                 status += f"  round {rounds + 1}  waiting {held.sum()}/{a.n_envs}"
             step_fps = speed * 60 / fs

@@ -43,6 +43,8 @@ CURIOSITY = {"auto": "Auto: only for games without rewards set up",
              "only": "Only: exploring new screens, ignore game reward"}
 RECORD = {"mp4": "MP4 video of each new best run", "gif": "GIF of each new best run",
           "both": "MP4 + GIF of each new best run", "off": "Off"}
+MOVES = {"sample": "Like training: by the AI's odds (recommended)",
+         "best": "Favourite only: always its top move"}
 DEVICE = {"auto": "Auto (graphics card if available)", "cpu": "CPU only", "cuda": "NVIDIA graphics card (CUDA)"}
 STEP_SUGGESTIONS = ("50k", "100k", "500k", "1M", "2M", "5M", "10M", "50M")
 
@@ -101,15 +103,17 @@ WATCH = [
         "--reset-mode", "continuous", choices=RESET),
     Opt("record", "Record best runs", "Saves a video when an instance beats the best score so far.", "choice",
         "mp4", "--record", "mp4", choices=RECORD),
+    Opt("moves", "Pick moves", "How the AI chooses each move. 'Like training' rolls the dice with the AI's own "
+        "odds, exactly as it plays while learning. 'Favourite only' always takes its top move: steadier once "
+        "it is well trained, but a barely trained AI just repeats one move (Mario running right into the "
+        "first enemy). The Watch window shows how sure the AI is.", "choice", "sample", "--moves", "sample",
+        choices=MOVES),
     Opt("smooth", "Smooth playback", "Show every frame of the big screens instead of one per AI move. "
         "Turn off only if a slow PC can't keep up.", "choice", "on", "--smooth", "on",
         choices={"on": "On: every frame (smooth)", "off": "Off: one frame per AI move (lighter)"},
         advanced=True),
     Opt("episodes", "Stop after games", "Close after this many finished games (0 = keep playing).", "int", 0,
         "--episodes", 0, lo=0, hi=100_000, advanced=True),
-    Opt("stochastic", "Add randomness", "Let the AI sometimes pick a less likely move instead of always its "
-        "favourite. Shows more variety; usually scores a bit lower.", "bool", False, "--stochastic", False,
-        advanced=True),
     Opt("record_keep", "Videos to keep", "Only the newest this many videos are kept (0 = keep all).", "int", 5,
         "--record-keep", 5, lo=0, hi=1000, advanced=True),
 ]

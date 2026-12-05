@@ -42,8 +42,9 @@ REWARD_OPS = {
     "ge": "is at least",
     "in": "is one of",
 }
-DONE_OPS = {k: v for k, v in REWARD_OPS.items() if k != "delta"}
-NEEDS_VALUE = {"eq", "ne", "lt", "le", "gt", "ge"}
+DONE_OPS = {**{k: v for k, v in REWARD_OPS.items() if k != "delta"},
+            "stuck": "stops beating its best for (seconds)"}
+NEEDS_VALUE = {"eq", "ne", "lt", "le", "gt", "ge", "stuck"}
 
 
 def _num(x) -> str:
@@ -61,6 +62,8 @@ def describe_condition(rule: dict) -> str:
         return f"{var} {REWARD_OPS[op]}"
     if op == "in":
         return f"{var} is one of {', '.join(_num(v) for v in rule.get('values', []))}"
+    if op == "stuck":
+        return f"{var} stops beating its best for {_num(rule.get('value', 10))} seconds"
     if op in NEEDS_VALUE:
         return f"{var} {REWARD_OPS[op]} {_num(rule.get('value', 0))}"
     return f"{var} {op}"

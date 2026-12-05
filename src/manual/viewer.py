@@ -51,6 +51,7 @@ class GridViewer:
         self.paused = False
         self.hidden = False  # 'H' stops drawing (max training speed) but keeps the window responsive
         self.focus = 0       # instance shown large in spotlight/solo views
+        self.notice = ""     # hint drawn at the top of the main tile (e.g. "AI still learning")
         self.panel_w = 0     # width of a text side panel on the right (RAM inspector), 0 = none
         self.keys_enabled = True  # False while a text prompt has the keyboard (SPACE/H/V/ESC ignored)
         self.set_view(view)
@@ -150,6 +151,8 @@ class GridViewer:
                     shade = pygame.Surface((w, h))
                     shade.set_alpha(140)
                     self.screen.blit(shade, (x, y))
+                if self.notice and i == (self.focus if self.view != "grid" else 0):
+                    self._text(self.notice, (x + 4, y + 4))
                 big = self.view != "grid" and i == self.focus
                 if big:
                     pygame.draw.rect(self.screen, (255, 215, 0), (x, y, w, h), 3)
