@@ -10,6 +10,7 @@ Keys: arrows = D-pad, Z = B, X = A, C = C, A/S/D = Y/X/Z, Q/W = L/R,
       F5 save state (states/<game>/save-NN.state, usable with --state for training)
       F9 load the last state saved (or the start state)
       F2 RAM inspector panel (find addresses for the reward config, see src/manual/inspector.py)
+      F11 or Alt+Enter fullscreen (ESC leaves it; ESC again quits)
 
 --record-trace FILE records the game's memory while you play, for the reward finder (src/rewards/auto_find.py);
 the launcher's "Find rewards for me" window uses it.
@@ -36,9 +37,11 @@ KEYMAP = {
 SPEEDS = [0.25, 0.5, 1, 2, 4, 8]
 
 
-def pad_from_keys(pressed, buttons: list[str]) -> np.ndarray:
+def pad_from_keys(pressed, buttons: list[str], mods: int = 0) -> np.ndarray:
     pad = np.zeros(len(buttons), dtype=np.int8)
     for key, names in KEYMAP.items():
+        if key == pygame.K_RETURN and mods & pygame.KMOD_ALT:
+            continue  # Alt+Enter is the fullscreen key, not START
         if pressed[key]:
             for name in (names if isinstance(names, tuple) else (names,)):
                 if name in buttons:
@@ -54,6 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--frames", type=int, default=0, help="quit after N frames (for tests)")
     p.add_argument("--state", default=None,
                    help="start from this save state (name in states/<game>/, built-in name, or .state path)")
+    p.add_argument("--fullscreen", action="store_true", help="start the live view fullscreen (F11 or Alt+Enter toggles, ESC leaves)")
     p.add_argument("--inspect", action="store_true", help="open the RAM inspector panel (F2 toggles)")
     p.add_argument("--record-trace", default=None, help="record RAM while you play into this file (reward finder)")
     return p
@@ -74,7 +78,8 @@ def main(argv=None) -> float:
     if a.record_trace:
         rec = TraceRecorder(env.buttons)
         print("recording for the reward finder: score some points, move on, lose a life, then close the window")
-    viewer = GridViewer(1, env.render().shape, f"RetroMLG manual: {cfg['game']}", scale=a.scale)
+    viewer = GridViewer(1, env.render().shape, f"RetroMLG manual: {cfg['game']}", scale=a.scale,
+                        fullscreen=a.fullscreen)
     inspector = RamInspector(cfg, visible=a.inspect)
     speed, ret, show_vars, frame = a.speed, 0.0, True, 0
     last_save: bytes | None = None
@@ -119,7 +124,7 @@ def main(argv=None) -> float:
                 viewer.show([env.render()], ["PAUSED"], panel=panel)
                 viewer.tick(15)
                 continue
-            pad = pad_from_keys(pygame.key.get_pressed(), env.buttons)
+            pad = pad_from_keys(pygame.key.get_pressed(), env.buttons, pygame.key.get_mods())
             _, r, term, trunc, info = env.step(pad)
             if rec is not None and not rec.full:
                 rec.add(env.ram(), pad, env.backend.info())
