@@ -1,8 +1,9 @@
 name: windows-exe
 # Builds RetroMLG-windows.zip (RetroMLG.exe + configs/roms/runs folders).
 # Not run on every push/PR (slow). Run it on demand: Actions tab > windows-exe > "Run workflow"
-# (zip appears under the run's Artifacts), or push a version tag (git tag v0.2 && git push origin v0.2)
-# to also attach the zip to a GitHub Release.
+# (zip appears under the run's Artifacts for 1 day only), or publish a release with a v* tag to
+# attach the zip to that Release (no Actions artifact is kept then).
+# Artifacts count against the GitHub storage allowance (~300 MB per zip), so they are kept short.
 on:
   workflow_dispatch:
   push:
@@ -35,6 +36,7 @@ jobs:
         with:
           name: stable-retro-win-wheel
           path: dist-wheels/*.whl
+          retention-days: 1  # only needed by the exe job below; deleted at the end of the run
 
   exe:
     needs: stable-retro-wheel
@@ -97,11 +99,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "graphs exited $LASTEXITCODE" }
           Remove-Item -Recurse -Force dist\RetroMLG\runs\*, dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue
           Compress-Archive -Force -Path dist\RetroMLG -DestinationPath dist\RetroMLG-windows.zip
-      - uses: actions/upload-artifact@v4
+      - if: "!startsWith(github.ref, 'refs/tags/v')"  # tag runs attach it to the Release instead
+        uses: actions/upload-artifact@v4
         with:
           name: RetroMLG-windows
           path: dist/RetroMLG-windows.zip
+          retention-days: 1
       - if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/RetroMLG-windows.zip
+
+  cleanup:
+    # Delete the ~115 MB wheel artifact as soon as the exe job is done (pass or fail).
+    needs: [stable-retro-wheel, exe]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - uses: geekyeggo/delete-artifact@v5
+        with:
+          name: stable-retro-win-wheel
+          failOnError: false
