@@ -9,6 +9,9 @@
 
     python -m src.agents.play --run ... --state Level2-1    # watch it try a different start
 
+At speeds below the frame skip the big screens show every frame (60 a second), not just one per
+agent action (--smooth off turns that off).
+
 Each new best episode is saved as video to <run>/videos/watch_* (--record off to disable).
 
 Moves are picked the way training picks them (--moves sample, by the AI's odds); --moves best always
@@ -34,7 +37,9 @@ from src.env.sync import RESET_MODES
 from src.runs import list_models, model_steps, pick_model, run_of
 from src.tools.video import RECORD_CHOICES, record_formats
 from src.env.vec import MAX_ENVS, make_vec_env
-from src.manual.viewer import VIEWS, GridViewer, pick_best
+
+DRAW_FPS = 60  # the screen never needs more than this; faster speeds skip drawing, not stepping
+from src.manual.viewer import VIEWS, GridViewer, RateLimiter, pick_best
 
 SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16]
 MOVES = ("sample", "best")
@@ -96,6 +101,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--record", choices=RECORD_CHOICES, default="mp4",
                    help="save each new best episode as video in the run's videos folder (off to disable)")
     p.add_argument("--record-keep", type=int, default=5, help="newest best-run videos to keep (0 = all)")
+    p.add_argument("--smooth", choices=("on", "off"), default="on",
+                   help="show every frame of the instances drawn large (on), or only one frame per "
+                        "agent action (off: lighter, choppier)")
     p.add_argument("--moves", choices=MOVES, default="sample",
                    help="sample: pick moves by the AI's odds, like training does (default); "
                         "best: always its favourite move (only good once it is well trained)")
@@ -134,6 +142,10 @@ def main(argv=None) -> list[float]:
     last = [0.0] * a.n_envs
     held, focus, rounds = np.zeros(a.n_envs, dtype=bool), 0, 0
     best, conf_avg = a.moves == "best", None
+    fs = cfg["frame_skip"]
+    smooth: set[int] = set()
+    limiter = RateLimiter(DRAW_FPS)
+    labels = [""] * a.n_envs
     try:
         while not viewer.closed:
             for ev in viewer.poll():
@@ -145,8 +157,18 @@ def main(argv=None) -> list[float]:
                     elif ev.unicode == "0":
                         speed = 0
             if viewer.paused:
+                # Keep redrawing so the window stays responsive and repaints when moved.
+                viewer.show(env.env_method("render"), labels, status="[PAUSED]", focus=focus, dim=list(held))
                 viewer.tick(15)
                 continue
+            # Only the big tiles keep every frame of a step: at normal speed that's 60 pictures a second
+            # instead of 60 / frame_skip, without copying all frames of 16 small tiles between processes.
+            want = viewer.smooth_set() if a.smooth == "on" and 0 < speed * 60 / fs < DRAW_FPS else set()
+            if want != smooth:
+                for i in range(a.n_envs):
+                    if (i in want) != (i in smooth):
+                        env.env_method("set_smooth", i in want, indices=[i])
+                smooth = want
             act, conf = choose(model, obs, best)
             if conf is not None:
                 c = float(conf.mean())
@@ -171,8 +193,22 @@ def main(argv=None) -> list[float]:
                 viewer.notice = unsure_notice(conf_avg, best)
             if a.reset_mode == "sync":
                 status += f"  round {rounds + 1}  waiting {held.sum()}/{a.n_envs}"
-            viewer.show(env.env_method("render"), labels, status=status, focus=focus, dim=list(held))
-            viewer.tick(speed * 60 / cfg["frame_skip"])
+            step_fps = speed * 60 / fs
+            if smooth:
+                # Spread this step's frames over its time slot, as many as the speed allows at 60 fps.
+                subs = env.env_method("take_frames")
+                k = max(len(f) for f in subs)
+                draws = max(1, min(k, round(k * DRAW_FPS / (speed * 60))))
+                for j in range(draws):
+                    frames = [f[min(len(f) - 1, (j + 1) * len(f) // draws - 1)] for f in subs]
+                    # Wait first, then show, so the time spent stepping doesn't make frames uneven.
+                    viewer.tick(step_fps * draws)
+                    viewer.show(frames, labels, status=status, focus=focus, dim=list(held))
+            else:
+                # One picture per step, and never more than 60 a second (fast speeds skip drawing).
+                viewer.tick(step_fps)
+                if limiter.ready():
+                    viewer.show(env.env_method("render"), labels, status=status, focus=focus, dim=list(held))
             if (a.episodes and len(finished) >= a.episodes) or (a.max_steps and steps >= a.max_steps):
                 break
     finally:

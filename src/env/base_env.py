@@ -97,6 +97,8 @@ class RetroMLGEnv(gym.Env):
         self._rows = self._cols = None
         self._steps = 0
         self.vars: dict[str, float] = {}
+        self.keep_sub_frames = False  # watch window: keep every frame inside a frame-skip step
+        self._sub: list[np.ndarray] = []
 
     # --- observation preprocessing -------------------------------------------------
     def _process(self, frame: np.ndarray) -> np.ndarray:
@@ -133,8 +135,12 @@ class RetroMLGEnv(gym.Env):
     def step(self, action):
         pad = self.to_buttons(action)
         total, terminated = 0.0, False
+        if self.keep_sub_frames:
+            self._sub = []
         for _ in range(self.frame_skip):
             self.backend.step(pad)
+            if self.keep_sub_frames:
+                self._sub.append(self.backend.frame())
             r, done, self.vars = self.reward_fn.step(self.backend.ram(), self.backend.info())
             done = done or (self._backend_done and self.backend.done())
             total += r
@@ -163,6 +169,18 @@ class RetroMLGEnv(gym.Env):
 
     def render(self):
         return self.backend.frame()
+
+    def set_smooth(self, on: bool) -> None:
+        """Keep every emulator frame of a step (not just the last) so a watch window can show
+        all of them. Costs a screen copy per frame, so only the instances drawn large turn it on."""
+        self.keep_sub_frames = bool(on)
+        self._sub = []
+
+    def take_frames(self) -> list[np.ndarray]:
+        """Frames to show since the last call: every frame of the last step when smooth, else the
+        current screen. Consumed by the call, so a frozen (held) instance just shows its screen."""
+        sub, self._sub = self._sub, []
+        return sub or [self.backend.frame()]
 
     @property
     def buttons(self) -> list[str]:

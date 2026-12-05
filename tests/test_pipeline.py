@@ -16,6 +16,7 @@ def test_train_play_manual(tmp_path):
     assert json.loads((run / "config.json").read_text())["_slug"] == "Airstriker-Genesis"
 
     play.main(["--run", str(run), "--n-envs", "4", "--speed", "0", "--max-steps", "50"])
+    play.main(["--run", str(run), "--n-envs", "2", "--speed", "2", "--view", "spotlight", "--max-steps", "20"])
     play.main(["--run", str(run), "--n-envs", "1", "--speed", "0", "--max-steps", "20", "--moves", "best"])
     manual_play.main(["--config", FREE_GAME, "--speed", "0", "--frames", "120"])
 

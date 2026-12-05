@@ -108,6 +108,10 @@ WATCH = [
         "it is well trained, but a barely trained AI just repeats one move (Mario running right into the "
         "first enemy). The Watch window shows how sure the AI is.", "choice", "sample", "--moves", "sample",
         choices=MOVES),
+    Opt("smooth", "Smooth playback", "Show every frame of the big screens instead of one per AI move. "
+        "Turn off only if a slow PC can't keep up.", "choice", "on", "--smooth", "on",
+        choices={"on": "On: every frame (smooth)", "off": "Off: one frame per AI move (lighter)"},
+        advanced=True),
     Opt("episodes", "Stop after games", "Close after this many finished games (0 = keep playing).", "int", 0,
         "--episodes", 0, lo=0, hi=100_000, advanced=True),
     Opt("record_keep", "Videos to keep", "Only the newest this many videos are kept (0 = keep all).", "int", 5,
