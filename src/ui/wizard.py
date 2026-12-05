@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from src.ui.widgets import tip
+from src.ui.theme import color, heading_font
 
 STEPS = ["Add the game", "Where each try starts", "Rewards", "Start training"]
 
@@ -25,9 +26,9 @@ class NewGameWizard:
         w.minsize(600, 430)
         w.transient(launcher.root)
 
-        self.header = ttk.Label(w, font=("TkDefaultFont", 12, "bold"))
+        self.header = ttk.Label(w, font=heading_font(12))
         self.header.pack(anchor="w", padx=14, pady=(12, 0))
-        self.crumbs = ttk.Label(w, foreground="#777")
+        self.crumbs = ttk.Label(w, foreground=color("muted"))
         self.crumbs.pack(anchor="w", padx=14)
         self.body = ttk.Frame(w, padding=14)
         self.body.pack(fill="both", expand=True)
@@ -35,7 +36,7 @@ class NewGameWizard:
         bar.pack(fill="x")
         self.back_btn = ttk.Button(bar, text="< Back", command=lambda: self.go(self.step - 1))
         self.back_btn.pack(side="left")
-        self.next_btn = ttk.Button(bar, text="Next >", command=lambda: self.go(self.step + 1))
+        self.next_btn = ttk.Button(bar, text="Next >", command=lambda: self.go(self.step + 1), style="Accent.TButton")
         self.next_btn.pack(side="right")
         ttk.Button(bar, text="Cancel", command=w.destroy).pack(side="right", padx=6)
 
@@ -48,7 +49,7 @@ class NewGameWizard:
         if i < 0 or i >= len(self.pages):
             return
         if i > self.step and self.step == 0 and not self.game_id:
-            self.game_msg.configure(text="Add a ROM or pick a game first.", foreground="#b00020")
+            self.game_msg.configure(text="Add a ROM or pick a game first.", foreground=color("err"))
             return
         for p in self.pages:
             p.pack_forget()
@@ -78,7 +79,7 @@ class NewGameWizard:
                       "knows, it comes with a ready-made setup; any other version is added as your own custom game.")
         ttk.Button(p, text="Pick ROM file...", command=self.pick_rom).pack(anchor="w", ipadx=8, ipady=2)
         if self.l.dnd:
-            ttk.Label(p, text="(or drag the file onto the main window)", foreground="#777").pack(anchor="w")
+            ttk.Label(p, text="(or drag the file onto the main window)", foreground=color("muted")).pack(anchor="w")
         ttk.Separator(p).pack(fill="x", pady=12)
         self._text(p, "Or pick a game you've already added:")
         self.installed = ttk.Combobox(p, values=installed, state="readonly", width=44)
@@ -101,7 +102,7 @@ class NewGameWizard:
                                             filetypes=ROM_FILETYPES)
         if not files:
             return
-        self.game_msg.configure(text="Checking...", foreground="#555")
+        self.game_msg.configure(text="Checking...", foreground=color("muted"))
 
         def done(found):
             if not self.win.winfo_exists():
@@ -113,13 +114,13 @@ class NewGameWizard:
                 self.set_game(found[0])
             else:
                 self.game_msg.configure(text="That file isn't a ROM of a console RetroMLG supports. See "
-                                             "the log in the main window.", foreground="#b00020")
+                                             "the log in the main window.", foreground=color("err"))
         self.l.import_paths(list(files), on_done=done)
 
     def set_game(self, game_id: str):
         self.game_id = game_id
         self.l.select_game(self.config_name)
-        self.game_msg.configure(text=f"Ready: {game_id}. Click Next.", foreground="#2e7d32")
+        self.game_msg.configure(text=f"Ready: {game_id}. Click Next.", foreground=color("ok"))
 
     # ---- 2. start state ---------------------------------------------------------------------------
     def _page_state(self):
@@ -138,7 +139,7 @@ class NewGameWizard:
         self.state_box = ttk.Combobox(row, state="readonly", width=34)
         self.state_box.pack(side="left", padx=6)
         self.state_box.bind("<<ComboboxSelected>>", lambda _e: self.l.state.set(self.state_box.get()))
-        self.state_msg = ttk.Label(p, foreground="#555")
+        self.state_msg = ttk.Label(p, foreground=color("muted"))
         self.state_msg.pack(anchor="w")
         return p
 
@@ -164,9 +165,9 @@ class NewGameWizard:
             if new:
                 self.state_box.set(new[-1])
                 self.l.state.set(new[-1])
-                self.state_msg.configure(text=f"Using your save '{new[-1]}'.", foreground="#2e7d32")
+                self.state_msg.configure(text=f"Using your save '{new[-1]}'.", foreground=color("ok"))
             else:
-                self.state_msg.configure(text="No new save found (F5 saves while playing).", foreground="#555")
+                self.state_msg.configure(text="No new save found (F5 saves while playing).", foreground=color("muted"))
         self.l.refresh_states()
         self.l.manual(on_exit=done, game=self.config_name)
 
@@ -185,7 +186,7 @@ class NewGameWizard:
         tip(ttk.Button(row, text="Open reward editor...", command=self.edit_rewards),
             "A form for what the AI gets points for. 'Find values by playing' in there opens the RAM inspector "
             "to find lives, score or position.").pack(side="left", padx=6)
-        self.rules_msg = ttk.Label(p, justify="left", foreground="#444", wraplength=560)
+        self.rules_msg = ttk.Label(p, justify="left", foreground=color("muted"), wraplength=560)
         self.rules_msg.pack(anchor="w", pady=10)
         return p
 
@@ -228,9 +229,9 @@ class NewGameWizard:
         self.preset = ttk.Combobox(row, values=names, state="readonly", width=28)
         self.preset.set(names[0])
         self.preset.pack(side="left", padx=6)
-        self.summary = ttk.Label(p, justify="left", foreground="#444")
+        self.summary = ttk.Label(p, justify="left", foreground=color("muted"))
         self.summary.pack(anchor="w", pady=12)
-        ttk.Button(p, text="Start training", command=self.start).pack(anchor="w", ipadx=10, ipady=3)
+        ttk.Button(p, text="Start training", command=self.start, style="Accent.TButton").pack(anchor="w")
         return p
 
     def _enter_train(self):

@@ -30,6 +30,8 @@ opens the same launcher. Everything works from buttons; hover over any setting f
   *Save as preset...* for your own. Rarely-needed options sit under *More options*. *Show command* shows the
   exact command a button runs.
 - Settings are remembered per game in `launcher_settings.json` (gitignored).
+- **Look** (bottom right): *Arcade night* (default), *Console shell* or *Studio*. Switches right away and is
+  remembered. Fonts ship in `src/ui/fonts` (SIL Open Font License); colours live in `src/ui/theme.py`.
 - **First start**: a welcome screen explains the buttons and offers the wizard or the free Airstriker demo
   (Help → About → *Show the welcome screen again* brings it back).
 - **Help (F1)**: getting started, every hotkey (training/watch windows, Play yourself, RAM inspector) and the

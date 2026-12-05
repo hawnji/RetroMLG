@@ -5,6 +5,8 @@ Help > About > 'Show the welcome screen again' brings it back.
 """
 from __future__ import annotations
 
+from src.ui.theme import color, heading_font
+
 TOUR = [
     ("Add ROMs... / New game wizard...", "Add your games. The wizard walks you through everything step by step."),
     ("Train tab", "Pick a preset and click 'Start training'. You'll see the AI play and a graph of its progress."),
@@ -30,8 +32,8 @@ class WelcomeWindow:
         win.resizable(False, False)
         body = ttk.Frame(win, padding=18)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Welcome to RetroMLG", font=("TkDefaultFont", 16, "bold")).pack(anchor="w")
-        ttk.Label(body, text=f"Version {version_string()}", foreground="#777").pack(anchor="w")
+        ttk.Label(body, text="Welcome to RetroMLG", font=heading_font(16)).pack(anchor="w")
+        ttk.Label(body, text=f"Version {version_string()}", foreground=color("muted")).pack(anchor="w")
         ttk.Label(body, wraplength=560, justify="left", text=(
             "Teach an AI to play retro games, watch it learn, and play them yourself. "
             "Here's what the buttons do:")).pack(anchor="w", pady=(10, 6))
@@ -41,14 +43,14 @@ class WelcomeWindow:
             ttk.Label(grid, text=what, font=("TkDefaultFont", 9, "bold")).grid(row=i, column=0, sticky="nw",
                                                                                  pady=2, padx=(0, 12))
             ttk.Label(grid, text=does, wraplength=360, justify="left").grid(row=i, column=1, sticky="w", pady=2)
-        ttk.Label(body, wraplength=560, justify="left", foreground="#444", text=(
+        ttk.Label(body, wraplength=560, justify="left", foreground=color("muted"), text=(
             "Tip: hover over anything (or its (?) icon) for an explanation.")).pack(anchor="w", pady=(10, 4))
 
         ttk.Label(body, text="How do you want to start?", font=("TkDefaultFont", 10, "bold")).pack(anchor="w",
                                                                                                 pady=(10, 4))
         row = ttk.Frame(body)
         row.pack(fill="x")
-        b = ttk.Button(row, text="Add my first game (wizard)", command=self.wizard)
+        b = ttk.Button(row, text="Add my first game (wizard)", command=self.wizard, style="Accent.TButton")
         b.pack(side="left", ipadx=8, ipady=3)
         b.focus_set()
         ttk.Button(row, text="Try the free demo game", command=self.demo).pack(side="left", padx=8, ipady=3)

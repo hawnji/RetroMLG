@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from src.ui.theme import color, heading_font, mono_font
 
 
 @dataclass
@@ -177,15 +178,17 @@ class ErrorDialog:
         body.pack(fill="both", expand=True)
         head = ttk.Frame(body)
         head.pack(fill="x")
-        tk.Label(head, text="⚠", font=("TkDefaultFont", 22), foreground="#c77700").pack(side="left", padx=(0, 10))
-        ttk.Label(head, text=problem.title, font=("TkDefaultFont", 12, "bold")).pack(side="left")
+        tk.Label(head, text="⚠", font=("TkDefaultFont", 22), foreground=color("warn")).pack(side="left", padx=(0, 10))
+        ttk.Label(head, text=problem.title, font=heading_font(12)).pack(side="left")
         ttk.Label(body, text=problem.message, wraplength=460, justify="left").pack(anchor="w", pady=(10, 6))
-        fixf = tk.Frame(body, background="#eef5ea", padx=10, pady=8)
+        fixf = tk.Frame(body, background=color("note_bg"), padx=10, pady=8)
         fixf.pack(fill="x", pady=(2, 8))
-        tk.Label(fixf, text="How to fix it", font=("TkDefaultFont", 9, "bold"), background="#eef5ea").pack(anchor="w")
-        tk.Label(fixf, text=problem.fix, wraplength=440, justify="left", background="#eef5ea").pack(anchor="w")
+        tk.Label(fixf, text="How to fix it", font=("TkDefaultFont", 9, "bold"),
+                 background=color("note_bg"), foreground=color("fg")).pack(anchor="w")
+        tk.Label(fixf, text=problem.fix, wraplength=440, justify="left",
+                 background=color("note_bg"), foreground=color("fg")).pack(anchor="w")
 
-        self.details = tk.Text(body, height=10, width=80, wrap="none", font=("Consolas", 9))
+        self.details = tk.Text(body, height=10, width=80, wrap="none", font=mono_font(10))
         self.details.insert("1.0", problem.details or "(no details)")
         self.details.configure(state="disabled")
         self.details_shown = False
@@ -196,7 +199,8 @@ class ErrorDialog:
         actions = actions or {}
         if problem.action and problem.action in actions:
             label = ACTION_LABELS.get(problem.action, problem.action)
-            ttk.Button(bar, text=label, command=lambda: self._do(actions[problem.action])).pack(side="left", ipadx=6)
+            ttk.Button(bar, text=label, command=lambda: self._do(actions[problem.action]),
+                       style="Accent.TButton").pack(side="left")
         self.details_btn = ttk.Button(bar, text="Show details", command=self.toggle_details)
         self.details_btn.pack(side="left", padx=6)
         self.copy_btn = ttk.Button(bar, text="Copy details", command=self.copy)

@@ -4,6 +4,7 @@ HOTKEYS is the one list of keys shown to users; keep it in step with src/manual/
 src/manual/manual_play.py, src/agents/play.py and src/manual/inspector.py (a test checks the main ones).
 """
 from __future__ import annotations
+from src.ui.theme import color, heading_font
 
 # (section, [(key, what it does), ...])
 HOTKEYS: list[tuple[str, list[tuple[str, str]]]] = [
@@ -138,7 +139,7 @@ class HelpWindow:
         # About
         f = ttk.Frame(nb, padding=16)
         nb.add(f, text="  About  ")
-        ttk.Label(f, text="RetroMLG", font=("TkDefaultFont", 16, "bold")).pack(anchor="w")
+        ttk.Label(f, text="RetroMLG", font=heading_font(16)).pack(anchor="w")
         self.version_label = ttk.Label(f, text=f"Version {version_string()}", font=("TkDefaultFont", 11))
         self.version_label.pack(anchor="w", pady=(2, 8))
         b = build_info()
@@ -148,7 +149,7 @@ class HelpWindow:
         if b.get("commit"):
             info.append(f"From code version {b['commit'][:7]}")
         info.append(f"Folder: {REPO_ROOT}")
-        ttk.Label(f, text="\n".join(info), justify="left", foreground="#555").pack(anchor="w")
+        ttk.Label(f, text="\n".join(info), justify="left", foreground=color("muted")).pack(anchor="w")
         ttk.Label(f, wraplength=600, justify="left", text=(
             "\nWhen you report a problem, mention the version above so it's clear which build you have.\n\n"
             "RetroMLG uses Stable-Retro (game emulation), Stable-Baselines3 (the AI) and pygame (game windows). "
