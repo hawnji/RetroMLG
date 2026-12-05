@@ -61,3 +61,23 @@ def test_event_rules_and_done():
     ram[0] = 0
     r, done, _ = rr.step(ram)
     assert done and r == -11.0
+
+
+def test_stuck_ends_episode_when_no_new_best():
+    ram = np.zeros(8, np.uint8)
+    rr = RamReward(cfg({"x": {"address": 0}}, done=[{"var": "x", "op": "stuck", "value": 1}]))
+    rr.reset(ram)
+    for x in range(1, 100):  # moving right: never stuck
+        ram[0] = x
+        assert not rr.step(ram)[1]
+    ram[0] = 50  # walked back: still behind its best of 99, so the clock runs
+    dones = [rr.step(ram)[1] for _ in range(60)]
+    assert dones.index(True) == 59  # 1 second = 60 frames
+    rr.reset(ram)  # a new episode starts the clock over
+    assert not rr.step(ram)[1]
+
+
+def test_stuck_described_in_plain_words():
+    from src.tools.config_edit import describe_condition
+    assert describe_condition({"var": "x_pos", "op": "stuck", "value": 10}) == \
+        "x_pos stops beating its best for 10 seconds"

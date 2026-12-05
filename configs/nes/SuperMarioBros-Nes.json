@@ -36,7 +36,8 @@
   "done": {
     "any": [
       {"var": "player_state", "op": "in", "values": [6, 11]},
-      {"var": "lives", "op": "decrease"}
+      {"var": "lives", "op": "decrease"},
+      {"var": "x_pos", "op": "stuck", "value": 10}
     ]
   },
   "train": {"n_steps": 512, "batch_size": 256, "learning_rate": 2.5e-4, "ent_coef": 0.01, "clip_range": 0.1, "n_epochs": 4}

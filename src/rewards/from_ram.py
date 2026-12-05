@@ -27,6 +27,9 @@ Ops:
   increase/decrease   fires when the value went up/down since last step
   eq ne lt le gt ge   fires when `cur <op> value`
   in                  fires when cur is in `values`
+  stuck               fires when the value hasn't gone past its best of this episode for `value` seconds
+                      (60 frames each), e.g. Mario's x position while he runs into a pipe. Use it in
+                      "done" to end hopeless episodes early so training doesn't waste time on them.
 """
 from __future__ import annotations
 
@@ -70,6 +73,8 @@ class RamReward:
         self.step_penalty = float(cfg["reward"].get("step_penalty", 0.0))
         self.done_rules = cfg["done"]["any"]
         self.prev: dict[str, float] | None = None
+        # "stuck" rules: best value so far and frames since it last improved, per rule.
+        self._stuck: dict[int, list[float]] = {}
 
     def view(self, ram: np.ndarray) -> np.ndarray:
         """RAM with the config's addressing applied (byteswap16 undoes Genesis word swapping)."""
@@ -86,11 +91,18 @@ class RamReward:
 
     def reset(self, ram: np.ndarray, info: Mapping | None = None) -> dict[str, float]:
         self.prev = self.read_all(ram, info)
+        self._stuck = {}
         return self.prev
 
-    @staticmethod
-    def _fires(rule: dict, cur: float, prev: float) -> bool:
+    def _fires(self, rule: dict, cur: float, prev: float) -> bool:
         op = rule["op"]
+        if op == "stuck":
+            st = self._stuck.setdefault(id(rule), [cur, 0])
+            if cur > st[0]:
+                st[0], st[1] = cur, 0
+            else:
+                st[1] += 1
+            return st[1] >= float(rule.get("value", 10)) * 60
         if op == "increase":
             return cur > prev
         if op == "decrease":
