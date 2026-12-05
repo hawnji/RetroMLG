@@ -34,6 +34,15 @@ def main(argv=None):
         app.root.update()
         print(f"reward editor ok: {len(ed.raw['ram']['vars'])} values, {len(ed.raw['reward']['rules'])} rewards")
         ed.win.destroy()
+        from src.rewards.auto_find import Suggestion
+        rf = app.open_reward_finder(name)
+        rf.meta = {"source": "random play", "frames": 10800, "byteswap16": False}
+        rf.show([Suggestion("score", "score", {"score": {"address": "0x07DD", "type": "d6"}}, {},
+                            {"var": "score", "op": "record", "scale": 0.1, "clip": [0, 5]}, None, 0.9,
+                            "Only ever went up: looks like the score.", "0x07DD (d6)", [0, 10, 10, 30], 0, 0, 30)])
+        app.root.update()
+        print(f"reward finder ok: {len(rf.ticks)} suggestion")
+        rf.win.destroy()
     # welcome, help (every tab) and an error popup
     wel = app.show_welcome()
     app.root.update()

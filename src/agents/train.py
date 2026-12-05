@@ -261,6 +261,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--curiosity", choices=CURIOSITY_MODES, default=None,
                    help="RND novelty bonus: auto (default: on only if the config has no reward rules), "
                         "off, mix (config reward + novelty) or only (novelty only)")
+    p.add_argument("--auto-rewards", action="store_true",
+                   help="game has no reward rules: find score/progress/lives first and save them to its config "
+                        "(src/rewards/auto_find.py)")
     p.add_argument("--curiosity-coef", type=float, default=1.0, help="weight of the novelty bonus")
     p.add_argument("--record", choices=RECORD_CHOICES, default="mp4",
                    help="save each new best episode as video in <run>/videos (off to disable)")
@@ -300,12 +303,26 @@ def resolve_resume(a) -> tuple[Path | None, Path | None, bool]:
     return model, run, same
 
 
+def find_rewards_first(config: str, state: str | None) -> dict | None:
+    """--auto-rewards: let the reward finder pick rewards for a game that has none, and train with them."""
+    from src.tools.find_rewards import auto_rewards
+    print("no rewards set up: looking for the score, progress and lives (a few seconds) ...")
+    name, lines = auto_rewards(config, state=as_list(state) if state else None)
+    if not lines:
+        print("nothing looked sure enough: training on curiosity alone")
+        return None
+    print("found and saved to the game's settings (Edit rewards shows them):\n  " + "\n  ".join(lines))
+    return load_config(name)
+
+
 def main(argv=None) -> Path:
     a = parse_args(argv)
     model_path, src_run, in_place = resolve_resume(a)
     if not a.config and not src_run:
         raise SystemExit("--config is required (unless --resume points into a run dir)")
     cfg = load_config(a.config or (src_run / "config.json"))
+    if a.auto_rewards and not model_path and a.config and not cfg["reward"]["rules"]:
+        cfg = find_rewards_first(a.config, a.state) or cfg
     if a.frame_skip:
         cfg["frame_skip"] = a.frame_skip
     if a.state:

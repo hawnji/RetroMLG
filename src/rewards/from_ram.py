@@ -24,6 +24,8 @@ Types: any numpy dtype string ("u1", "i1", ">u2", "<u4", ...) or "dN" for N BCD-
 
 Ops:
   delta               reward = scale * (cur - prev), optionally clipped
+  record              reward = scale * (how far cur goes past its best of this try), optionally clipped.
+                      Going back and forth earns nothing, so it can't be farmed (the reward finder uses it)
   increase/decrease   fires when the value went up/down since last step
   eq ne lt le gt ge   fires when `cur <op> value`
   in                  fires when cur is in `values`
@@ -75,6 +77,7 @@ class RamReward:
         self.prev: dict[str, float] | None = None
         # "stuck" rules: best value so far and frames since it last improved, per rule.
         self._stuck: dict[int, list[float]] = {}
+        self._best: dict[int, float] = {}  # "record" rules: best value of this try, per rule
 
     def view(self, ram: np.ndarray) -> np.ndarray:
         """RAM with the config's addressing applied (byteswap16 undoes Genesis word swapping)."""
@@ -92,6 +95,7 @@ class RamReward:
     def reset(self, ram: np.ndarray, info: Mapping | None = None) -> dict[str, float]:
         self.prev = self.read_all(ram, info)
         self._stuck = {}
+        self._best = {}
         return self.prev
 
     def _fires(self, rule: dict, cur: float, prev: float) -> bool:
@@ -120,6 +124,15 @@ class RamReward:
             c, p = cur[r["var"]], prev[r["var"]]
             if r["op"] == "delta":
                 d = (c - p) * float(r.get("scale", 1.0))
+                if "clip" in r:
+                    d = float(np.clip(d, *r["clip"]))
+                reward += d
+            elif r["op"] == "record":
+                best = self._best.setdefault(id(r), p)
+                d = 0.0
+                if c > best:
+                    d = (c - best) * float(r.get("scale", 1.0))
+                    self._best[id(r)] = c
                 if "clip" in r:
                     d = float(np.clip(d, *r["clip"]))
                 reward += d

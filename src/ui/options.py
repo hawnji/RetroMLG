@@ -67,6 +67,12 @@ TRAIN = [
         "whose rewards you haven't set up yet, or when it gets stuck. 'Game's setting' uses what you chose "
         "in Edit rewards (Auto if you never changed it).", "choice", "game", "--curiosity", "game",
         choices={"game": "Game's setting (see Edit rewards)", **CURIOSITY}),
+    Opt("auto_rewards", "Find rewards by itself", "Only for a game with no rewards set up yet: before training, "
+        "RetroMLG presses random buttons for a little while, spots the score, how far it got and the lives in the "
+        "game's memory, and saves them as rewards (you'll see them in Edit rewards, marked 'found automatically'). "
+        "It's a best guess: points only come for beating its own best, and curiosity stays on in case a guess is "
+        "wrong. For a surer result use Edit rewards > 'Find rewards for me...' and play a minute yourself.",
+        "bool", False, "--auto-rewards", False),
     Opt("record", "Record best runs", "Saves a video every time the AI beats its best score, in the run's "
         "videos folder.", "choice", "mp4", "--record", "mp4", choices=RECORD),
     Opt("live_graphs", "Open live graphs", "Show a window with reward over time while training.", "bool", True),

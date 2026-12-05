@@ -16,7 +16,7 @@ from src.tools import config_edit as ce
 NOT_IN_FORM = {
     "train": {"--config", "--state", "--resume", "--checkpoint", "--stop-file", "--runs-dir"},
     "watch": {"--run", "--checkpoint", "--state", "--config", "--model", "--list", "--max-steps"},
-    "play": {"--config", "--state", "--frames"},
+    "play": {"--config", "--state", "--frames", "--record-trace"},
 }
 
 

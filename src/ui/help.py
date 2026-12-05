@@ -78,6 +78,9 @@ RetroMLG teaches an AI to play retro games, and lets you play them yourself.
 6. Edit rewards...
    Decide what the AI gets points for (moving right, score going up) and what ends a try (losing a life).
    Games without rewards still train: the AI is rewarded for curiosity (seeing new screens).
+   Not sure what to reward? 'Find rewards for me...' in there spots the score, how far you got and your
+   lives in the game's memory while you play a minute, then you tick what to use (or click 'Pick for me').
+   Or tick 'Find rewards by itself' on the Train tab and it guesses before training starts.
 
 Where things are saved
    Training runs, checkpoints and best-run videos: the runs folder ('Open runs folder' button).

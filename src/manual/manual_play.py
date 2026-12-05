@@ -10,6 +10,9 @@ Keys: arrows = D-pad, Z = B, X = A, C = C, A/S/D = Y/X/Z, Q/W = L/R,
       F5 save state (states/<game>/save-NN.state, usable with --state for training)
       F9 load the last state saved (or the start state)
       F2 RAM inspector panel (find addresses for the reward config, see src/manual/inspector.py)
+
+--record-trace FILE records the game's memory while you play, for the reward finder (src/rewards/auto_find.py);
+the launcher's "Find rewards for me" window uses it.
 """
 from __future__ import annotations
 
@@ -52,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--state", default=None,
                    help="start from this save state (name in states/<game>/, built-in name, or .state path)")
     p.add_argument("--inspect", action="store_true", help="open the RAM inspector panel (F2 toggles)")
+    p.add_argument("--record-trace", default=None, help="record RAM while you play into this file (reward finder)")
     return p
 
 
@@ -61,8 +65,15 @@ def main(argv=None) -> float:
     cfg = load_config(a.config)
     if a.state:
         cfg["state"] = a.state
+    rec = None
+    if a.record_trace:
+        from src.rewards.auto_find import TraceRecorder, prepare_config
+        cfg = prepare_config(cfg)  # same RAM view the reward finder will use
     env = RetroMLGEnv(cfg, action_mode="buttons", frame_skip=1)
     env.reset()
+    if a.record_trace:
+        rec = TraceRecorder(env.buttons)
+        print("recording for the reward finder: score some points, move on, lose a life, then close the window")
     viewer = GridViewer(1, env.render().shape, f"RetroMLG manual: {cfg['game']}", scale=a.scale)
     inspector = RamInspector(cfg, visible=a.inspect)
     speed, ret, show_vars, frame = a.speed, 0.0, True, 0
@@ -86,10 +97,14 @@ def main(argv=None) -> float:
                             env.reset()
                         else:
                             env.load_state(last_save)
+                        if rec is not None:
+                            rec.mark()
                         ret = 0.0
                         toast, toast_until = "loaded last save" if last_save else "back to start", frame + 120
                     elif ev.key == pygame.K_r:
                         env.reset()
+                        if rec is not None:
+                            rec.mark()
                         ret = 0.0
                     elif ev.key == pygame.K_F1:
                         show_vars = not show_vars
@@ -104,7 +119,12 @@ def main(argv=None) -> float:
                 viewer.show([env.render()], ["PAUSED"], panel=panel)
                 viewer.tick(15)
                 continue
-            _, r, term, trunc, info = env.step(pad_from_keys(pygame.key.get_pressed(), env.buttons))
+            pad = pad_from_keys(pygame.key.get_pressed(), env.buttons)
+            _, r, term, trunc, info = env.step(pad)
+            if rec is not None and not rec.full:
+                rec.add(env.ram(), pad, env.backend.info())
+                if rec.full:
+                    toast, toast_until = "recording full: close the window to find rewards", frame + 600
             ret += r
             frame += 1
             label = f"R {ret:.1f}"
@@ -115,14 +135,26 @@ def main(argv=None) -> float:
             if term or trunc:
                 print(f"episode over ({'done rule' if term else 'time limit'}), return {ret:.1f}")
                 env.reset()
+                if rec is not None:
+                    from src.rewards.auto_find import GAME_OVER, RESTART
+                    rec.mark(GAME_OVER if term else RESTART)
                 ret = 0.0
-            viewer.show([env.render()], [label], status=f"speed {'max' if not speed else f'{speed}x'}", panel=panel)
+            status = f"speed {'max' if not speed else f'{speed}x'}"
+            if rec is not None:
+                status = f"REC {len(rec) // 60}s  " + status
+            viewer.show([env.render()], [label], status=status, panel=panel)
             viewer.tick(speed * 60)
             if a.frames and frame >= a.frames:
                 break
     finally:
         viewer.close()
         env.close()
+        if rec is not None:
+            if len(rec) >= 300:
+                path = rec.trace().save(a.record_trace)
+                print(f"recorded {len(rec) / 60:.0f} seconds of play for the reward finder -> {path}")
+            else:
+                print("played too briefly to record anything for the reward finder (under 5 seconds)")
     return ret
 
 

@@ -187,7 +187,7 @@ class RuleDialog(Dialog):
         if self.done:
             return
         e = self.extra
-        if op == "delta":
+        if op in ("delta", "record"):
             ttk.Label(e, text="Points per unit").grid(row=0, column=0, sticky="w")
             ttk.Entry(e, textvariable=self.scale, width=10).grid(row=0, column=1, sticky="w", padx=4)
             help_icon(e, "Each step, the AI gets (new value - old value) x this. For x position 0.1 is typical; "
@@ -221,7 +221,7 @@ class RuleDialog(Dialog):
                 rule[k] = int(rule[k])
         if self.done:
             return rule
-        if op == "delta":
+        if op in ("delta", "record"):
             rule["scale"] = _num(self.scale.get(), "Points per unit")
             lo, hi = self.lo.get().strip(), self.hi.get().strip()
             if lo or hi:
@@ -277,11 +277,19 @@ class RewardEditor:
         ttk.Button(b, text="Add...", command=lambda: self.add_rule(False)).pack(side="left")
         ttk.Button(b, text="Edit...", command=lambda: self.edit_rule(False)).pack(side="left", padx=4)
         ttk.Button(b, text="Remove", command=lambda: self.remove_rule(False)).pack(side="left")
+
         self.penalty = tk.StringVar(value=_g(self.raw["reward"].get("step_penalty", 0.0)))
         ttk.Entry(b, textvariable=self.penalty, width=8).pack(side="right")
         lab = ttk.Label(b, text="Points lost every step")
         lab.pack(side="right", padx=4)
         tip(lab, "A small cost per step (like 0.01) makes the AI hurry instead of standing still. 0 = off.")
+        b2 = ttk.Frame(f2)
+        b2.pack(fill="x", pady=(6, 0))
+        tip(ttk.Button(b2, text="Find rewards for me...", command=self.find_rewards),
+            "Spots the score, how far you got and your lives in the game's memory, while you play or while it "
+            "presses random buttons, and suggests rewards to tick. Or let it pick by itself.").pack(side="left")
+        ttk.Label(b2, text="Not sure what to reward? RetroMLG can spot the score, progress and lives for you.",
+                  foreground=color("muted")).pack(side="left", padx=8)
 
         # 3. End of a try
         f3 = ttk.LabelFrame(w, text=" 3. A try ends when ", padding=6)
@@ -437,6 +445,22 @@ class RewardEditor:
                                "No new values (F8 in the inspector sends your watch list here).",
                                foreground=color("ok"))
         self.launcher.manual(inspect=True, on_exit=done, game=self.name)
+
+    def find_rewards(self):
+        """Reward finder window; what it adds is merged in here when it saves."""
+        if self.dirty and not self.save(quiet=True):
+            return
+
+        def saved(_name):
+            if not self.win.winfo_exists():
+                return
+            self.raw = load_raw(self.path)
+            self.penalty.set(_g(self.raw["reward"].get("step_penalty", 0.0)))
+            self.curiosity.value = self.raw["reward"].get("curiosity", "auto")
+            self.fill()
+            self.dirty = False
+            self.msg.configure(text="Added what the reward finder found.", foreground=color("ok"))
+        self.launcher.open_reward_finder(self.name, on_saved=saved)
 
     # ---- rules -----------------------------------------------------------------------------------------
     def _rules(self, done):
