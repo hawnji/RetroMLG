@@ -14,8 +14,8 @@ pytest -q          # runs fully without any ROM (uses Airstriker, a free ROM bun
 
 ## Windows app (no Python needed)
 
-Download `RetroMLG-windows.zip` from the latest **windows-exe** workflow run (Actions tab → run → Artifacts),
-or from a GitHub Release, unzip it anywhere, and double-click `RetroMLG.exe`. From source, `python -m src.app`
+Download `RetroMLG-windows.zip` from the latest GitHub Release (or, within a day of a manual
+**windows-exe** run, from that run's Artifacts; they are deleted after 1 day to save GitHub storage), unzip it anywhere, and double-click `RetroMLG.exe`. From source, `python -m src.app`
 opens the same launcher. Everything works from buttons; hover over any setting for help.
 
 - **New game wizard...**: add a ROM, make a starting save state, set up rewards (or skip and use curiosity),
