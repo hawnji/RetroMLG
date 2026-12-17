@@ -12,13 +12,14 @@ stays responsive, several tasks can run at once, and each task's output streams 
 """
 from __future__ import annotations
 
+import json
 import multiprocessing
+import uuid
 import os
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 COMMANDS = {
@@ -45,7 +46,7 @@ def child_cmd(cmd: str, *args: str) -> list[str]:
     return [*base, cmd, *map(str, args)]
 
 
-def list_configs() -> list[str]:
+def list_configs(installed=None) -> list[str]:
     """Tuned games (configs/), then installed Stable-Retro games without a config as retro:<GameId>."""
     import json
 
@@ -58,7 +59,7 @@ def list_configs() -> list[str]:
         except (OSError, ValueError):
             pass
     return [p.relative_to(CONFIG_DIR).with_suffix("").as_posix() for p in paths] + \
-        [AUTO_PREFIX + g for g in installed_games() if g not in tuned]
+        [AUTO_PREFIX + g for g in (installed_games() if installed is None else installed) if g not in tuned]
 
 
 def installed_games() -> list[str]:
@@ -150,6 +151,7 @@ class Launcher:
         self.store = store or Store()
         self.procs: list[tuple[str, subprocess.Popen, Path | None]] = []
         self.stopping: set[int] = set()  # pids you stopped: their exit isn't an error
+        self.charts = {}
         self.popups: dict[str, object] = {}  # open error popups by title (no pile of identical ones)
         self.help_win = None
         import queue
@@ -161,13 +163,14 @@ class Launcher:
         self.version = version_string()
         root.title(f"RetroMLG {self.version}")
         root.report_callback_exception = self._on_tk_error  # a button's error -> friendly popup, not a crash
-        root.minsize(720, 600)
+        root.minsize(850, 665)
         RUNS_DIR.mkdir(exist_ok=True)
         self.cur_game: str | None = None  # game whose settings the form shows (for per-game memory)
 
         pad = {"padx": 8, "pady": 4}
         # --- header band: wordmark, game + start state, game buttons -------------------------------
-        head = ttk.Frame(root, style="Header.TFrame", padding=(14, 12, 14, 4))
+        self.advanced = advanced = ttk.Frame(root)
+        head = ttk.Frame(advanced, style="Header.TFrame", padding=(14, 12, 14, 4))
         head.pack(fill="x")
         brand = ttk.Frame(head, style="Header.TFrame")
         brand.pack(fill="x")
@@ -198,12 +201,12 @@ class Launcher:
             side="left")
         self.drop_hint = ttk.Label(head, text="", style="HeaderMuted.TLabel")
         self.drop_hint.pack(anchor="w", pady=(8, 4))
-        self.stripe = tk.Frame(root, height=4)
+        self.stripe = tk.Frame(advanced, height=4)
         if self.theme.stripe:
             self.stripe.configure(background=self.theme.stripe)
             self.stripe.pack(fill="x")
 
-        tabs = self.tabs = ttk.Notebook(root)
+        tabs = self.tabs = ttk.Notebook(advanced)
         tabs.pack(fill="x")
         self.forms: dict[str, OptionForm] = {}
         self.preset_vars: dict = {}
@@ -261,7 +264,7 @@ class Launcher:
                       ("Show command", lambda: self.show_command("play")))
 
         # --- bottom bar + log ----------------------------------------------------------------------------
-        bar = ttk.Frame(root)
+        bar = ttk.Frame(advanced)
         bar.pack(fill="x", **pad)
         tip(ttk.Button(bar, text="Stop all", command=self.stop_all),
             "Stops everything that's running. Training saves its model first.").pack(side="left")
@@ -285,7 +288,7 @@ class Launcher:
         self.status = ttk.Label(bar, text="")
         self.status.pack(side="right", padx=8)
 
-        self.log = tk.Text(root, height=12, wrap="none", state="disabled", relief="flat", borderwidth=0,
+        self.log = tk.Text(advanced, height=4, wrap="none", state="disabled", relief="flat", borderwidth=0,
                            highlightthickness=0, padx=10, pady=8)
         self.log.pack(fill="both", expand=True, padx=8, pady=(4, 8))
         self._style_log()
@@ -308,11 +311,35 @@ class Launcher:
                        "(a free game that comes with RetroMLG).\n")
         else:
             self.write("Pick a game and a tab, then press the big button. Hover over anything for help.\n")
+        from src.ui.home import Home, SystemBar
+        self.home = Home(self)
+        self.system = SystemBar(self)
+        self.set_mode(self.store.get("advanced", False))
         if import_on_start:
             root.after(300, self.import_paths, import_on_start)
-        root.after(100, self.poll)
+        self._poll_timer = root.after(100, self.poll)
+        root.bind("<Destroy>", lambda e: root.after_cancel(self._poll_timer) if e.widget == root else None, add="+")
 
     # ---- construction helpers ------------------------------------------------------------------------
+    def toggle_mode(self):
+        self.set_mode(not bool(self.advanced.winfo_manager()))
+
+    def set_mode(self, advanced):
+        self.store.set("advanced", advanced)
+        self.system.switch.configure(text="Simple mode" if advanced else "Advanced")
+        if advanced:
+            self.home.frame.pack_forget()
+            self.advanced.pack(fill="both", expand=True)
+        else:
+            self.advanced.pack_forget()
+            self.home.frame.pack(fill="both", expand=True)
+            if config_game(self.game.get()) not in self.installed:
+                first = next((name for name in self.game_names() if config_game(name) in self.installed), None)
+                if first:
+                    self.game.set(first)
+                    self.on_game_change()
+            self.home.refresh()
+
     def _style_log(self):
         from src.ui import theme
         th = self.theme
@@ -497,10 +524,13 @@ class Launcher:
             self.state.set(mem["state"])
         if self.cur_game:
             self.store.set("last_game", self.cur_game)
+        if hasattr(self, "home"):
+            self.home.refresh()
 
     # ---- lists ----------------------------------------------------------------------------------------
     def refresh(self):
-        cfgs = list_configs()
+        self.installed = installed_games()
+        cfgs = list_configs(self.installed)
         self.game_box["values"] = cfgs
         if self.game.get() not in cfgs and cfgs:
             self.game.set(next((c for c in cfgs if "Airstriker" in c), cfgs[0]))
@@ -515,6 +545,8 @@ class Launcher:
         self._fill_ckpts(self.run, self.play_ckpt)
         self._fill_ckpts(self.resume_run, self.resume_ckpt)
         self.refresh_states()
+        if hasattr(self, "home"):
+            self.home.refresh()
 
     def select_game(self, name: str):
         """Select `name` in the game list (refreshing it first), loading its remembered settings."""
@@ -551,15 +583,20 @@ class Launcher:
         messagebox.showerror("RetroMLG", msg, parent=self.root)
 
     def start(self, name: str, *args: str, stop_file: Path | None = None, on_run_dir=None, on_line=None,
-              on_exit=None):
+              on_exit=None, threads=None):
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
         from src.config import REPO_ROOT
+        if threads:
+            env.update(OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
         # cwd: `python -m src.app` children must find the src package wherever the launcher was started from
         p = subprocess.Popen(child_cmd(*args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, text=True, errors="replace", creationflags=flags, env=env,
                              cwd=REPO_ROOT)
         self.procs.append((name, p, stop_file))
+        self.home.activity.configure(text=name)
+        self.home.details.configure(text="Starting..." if stop_file else "Running")
+        self.home.stop.configure(state="normal", text="Save and stop" if stop_file and len(self.procs) == 1 else "Stop all")
         self.write(f"\n--- {name} started ---\n")
         threading.Thread(target=self._pump, args=(name, p, on_run_dir, on_line, on_exit), daemon=True).start()
         return p
@@ -583,9 +620,15 @@ class Launcher:
                           f"{'' if code == 0 or stopped else ' with an error'} ---\n"))
         if code != 0 and not stopped:
             call((self.task_failed, name, "".join(tail)))
+        call((self._task_finished,))
         call((self.refresh,))
         if on_exit:
             call((on_exit, code))
+
+    def _task_finished(self):
+        if not any(p.poll() is None for _, p, _ in self.procs):
+            self.home.activity.configure(text="Ready to play")
+            self.home.details.configure(text="Select a game to play or train.")
 
     def poll(self):
         import queue
@@ -601,7 +644,9 @@ class Launcher:
             pass
         self.procs = [t for t in self.procs if t[1].poll() is None]
         self.status.configure(text=("Running: " + ", ".join(n for n, _, _ in self.procs)) if self.procs else "idle")
-        self.root.after(100, self.poll)
+        if not self.procs:
+            self.home.stop.configure(state="disabled", text="Stop all")
+        self._poll_timer = self.root.after(100, self.poll)
 
     def build_args(self, tab: str, stop_file: Path | None = None) -> list[str]:
         """The command line a tab's main button runs. Raises ValueError with a readable message."""
@@ -629,23 +674,96 @@ class Launcher:
                     "script it or share your exact settings.\n\n" + cmd)
 
     def train(self):
-        stop = Path(tempfile.gettempdir()) / f"retromlg-stop-{os.getpid()}-{len(self.procs)}-{int(time.time())}"
-        stop.unlink(missing_ok=True)
+        from src.config import RUNS_DIR
         try:
-            args = self.build_args("train", stop_file=stop)
+            settings = self.forms["train"].values()
         except ValueError as e:
             self.error(str(e))
             return
         self.remember()
-        resumed = self.resume_run.get() not in ("", NEW_RUN)
-        name = f"train {self.resume_run.get()} (continued)" if resumed else f"train {self.game.get()}"
-        live = self.forms["train"].get().get("live_graphs")
-        self.start(name, *args, stop_file=stop, on_run_dir=self.open_graphs if live else None)
+        resume = None if self.resume_run.get() in ("", NEW_RUN) else RUNS_DIR / self.resume_run.get()
+        self.launch_training(self.resume_run.get() if resume else self.game.get(), settings, resume, simple=False)
+
+    def launch_training(self, title, settings, resume, simple=True, checkpoint=None):
+        from src.config import load_config
+        from src.runs import model_config, pick_model
+        from src.ui.start_point import StartPoint
+        key = self.game.get()
+        if resume:
+            model = checkpoint or pick_model(resume, None if simple else self._ckpt_value(self.resume_ckpt))
+            cfg = model_config(model, resume)
+            key = config_name_for(cfg["game"], self.game_names()) or str(resume / "config.json")
+            resume = model  # pin the exact save while the user plays
+        else:
+            cfg = load_config(key)
+        preferred = self.state.get() if not simple and config_game(self.game.get()) == cfg["game"] else None
+        preferred = settings.get("start") or preferred
+        token = (key, self.home.selected_run())
+        def launch(states):
+            self._start_training(title, settings, resume, simple, key, states)
+            if simple:
+                self.home.plans.pop(token, None)
+        return StartPoint(self, cfg, key, launch, preferred, bool(resume))
+
+    def _start_training(self, title, settings, resume, simple, key, states):
+        from src.ui.options import train_args
+        if simple and any(stop is not None and p.poll() is None for _, p, stop in self.procs):
+            self.error("Training is already running. Save and stop it before starting another session.")
+            return
+        stop = Path(tempfile.gettempdir()) / f"retromlg-stop-{uuid.uuid4().hex}"
+        if not states:
+            raise ValueError("Choose a training start first.")
+        args = train_args(settings, key, states, resume=resume, stop_file=stop)
+        if "goal" in settings:
+            args += ["--goal", json.dumps(settings["goal"])]
+
+        def line(text):
+            if text.startswith("RETRO_STATUS "):
+                stats = json.loads(text.split(" ", 1)[1])
+                self.ui_queue.put((self.home.progress, title, settings.get("minutes", 0), stats))
+                return False
+            return True
+
+        def done(code):
+            completed = self.home.active_run
+            if code == 0 and completed in self.home.runs:
+                self.home.history.current(self.home.runs.index(completed))
+            self.home.chart.pack_forget()
+            self.home.timeline.delete("all")
+            self.system.performance.speed = None
+            self.home.active_run = None
+            self.home.busy = any(s and p.poll() is None for _, p, s in self.procs)
+            self.home.update_actions()
+            self.home.activity.configure(text="Training saved" if code == 0 else "Training interrupted")
+            self.home.details.configure(text="Choose Watch AI to see the result." if code == 0 else "See Advanced for details.")
+            stop.unlink(missing_ok=True)
+
+        def started(path):
+            self.home.active_run = path
+            self.home.chart.pack(side="right", padx=8)
+            if settings.get("live_graphs"):
+                self.open_graphs(path)
+
+        threads = min(settings["n_envs"], max(1, (os.cpu_count() or 1) // 2)) if simple else None
+        self.start(f"Training {title}", *args, stop_file=stop, on_line=line, on_exit=done, threads=threads,
+                   on_run_dir=started)
+        self.home.busy = True
+        self.home.update_actions()
 
     def open_graphs(self, run: Path):
         from src.tools.graphs import GraphWindow
         try:
-            GraphWindow(run, master=self.root)
+            run = Path(run).resolve()
+            old = self.charts.get(run)
+            if old and old.alive:
+                old.win.deiconify()
+                old.win.lift()
+                return old
+            graph = GraphWindow(run, master=self.root)
+            self.charts[run] = graph
+            graph.win.bind("<Destroy>", lambda e: self.charts.pop(run, None) if e.widget == graph.win else None,
+                           add="+")
+            return graph
         except Exception as e:  # noqa: BLE001 - never let a graph window take the launcher down
             self.write(f"could not open graphs: {e}\n")
 
@@ -845,8 +963,19 @@ class Launcher:
             if not messagebox.askyesno("RetroMLG", "Tasks are still running. Stop them and quit?"):
                 return
             self.stop_all()
+            self.home.activity.configure(text="Finishing tasks before closing...")
+            self.root.protocol("WM_DELETE_WINDOW", lambda: None)
+            self._finish_close()
+            return
         self.remember()
         self.root.destroy()
+
+    def _finish_close(self):
+        if any(p.poll() is None for _, p, _ in self.procs):
+            self.root.after(150, self._finish_close)
+        else:
+            self.remember()
+            self.root.destroy()
 
     def mainloop(self):
         self.root.mainloop()
@@ -894,7 +1023,8 @@ def main(argv: list[str] | None = None) -> None:
             print(text, file=sys.stderr)
             _startup_error(text)
             sys.exit(1)
-        app.root.after(400, app.maybe_welcome)
+        if app.store.get("welcome_seen") is False:
+            app.root.after(400, app.maybe_welcome)
         app.mainloop()
 
 

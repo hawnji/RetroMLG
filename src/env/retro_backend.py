@@ -30,12 +30,14 @@ def _retro():
 
 
 class RetroBackend(Backend):
-    def __init__(self, game: str, state=None):
+    def __init__(self, game: str, state=None, power_on=False):
         """`state`: None (game's default start), a name/path, or a list to pick from at random per reset."""
         from .states import as_list, find_state, read_state
         retro = _retro()
         kwargs = {"use_restricted_actions": retro.Actions.ALL, "render_mode": None}
         try:
+            if power_on:
+                kwargs["state"] = retro.State.NONE
             self.env = retro.make(game, **kwargs)
         except FileNotFoundError as e:  # ROM not imported
             raise RomMissingError(

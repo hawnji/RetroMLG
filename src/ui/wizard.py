@@ -10,11 +10,6 @@ from src.ui.theme import color, heading_font
 STEPS = ["Add the game", "Where each try starts", "Rewards", "Start training"]
 
 
-def _values(box):
-    from src.app import _values as v
-    return v(box)
-
-
 class NewGameWizard:
     def __init__(self, launcher):
         from src.app import installed_games
@@ -50,6 +45,9 @@ class NewGameWizard:
             return
         if i > self.step and self.step == 0 and not self.game_id:
             self.game_msg.configure(text="Add a ROM or pick a game first.", foreground=color("err"))
+            return
+        if i > self.step and self.step == 1 and not self.state_box.get():
+            self.state_msg.configure(text="Choose a saved position or play to one first.", foreground=color("err"))
             return
         for p in self.pages:
             p.pack_forget()
@@ -128,7 +126,7 @@ class NewGameWizard:
         self._text(p, "Every try starts from the same spot. The game's normal start often means title screens "
                       "and menus the AI has to learn to get past, so it's usually better to start in the action.")
         self._text(p, "To make your own start: click Play, get to where the AI should begin (for example the "
-                      "first level), press F5, then close the game window. Your save appears in the list.")
+                      "first level), press F5 to save and return here. Your save appears in the list.")
         row = ttk.Frame(p)
         row.pack(anchor="w")
         ttk.Button(row, text="Play to make a save state", command=self.play_for_state).pack(side="left")
@@ -144,32 +142,22 @@ class NewGameWizard:
         return p
 
     def _enter_state(self):
-        from src.app import DEFAULT_STATE, state_choices
-        vals = state_choices(self.game_id)
+        from src.env.states import list_states
+        vals = list_states(self.game_id) if self.game_id else []
         self.state_box["values"] = vals
-        if self.l.state.get() in vals:
-            self.state_box.set(self.l.state.get())
-        else:
-            self.state_box.set(DEFAULT_STATE)
-            self.l.state.set(DEFAULT_STATE)
+        self.state_box.set(self.l.state.get() if self.l.state.get() in vals else "")
 
     def play_for_state(self):
-        before = set(_values(self.state_box))
-        self.state_msg.configure(text="Playing... press F5 at the spot, then close the game window.")
+        from src.ui.start_point import capture
+        self.state_msg.configure(text="Playing... press F5 at the spot to save and return.")
 
-        def done(_code):
-            if not self.win.winfo_exists():
-                return
-            self._enter_state()
-            new = [s for s in _values(self.state_box) if s not in before]
-            if new:
-                self.state_box.set(new[-1])
-                self.l.state.set(new[-1])
-                self.state_msg.configure(text=f"Using your save '{new[-1]}'.", foreground=color("ok"))
-            else:
-                self.state_msg.configure(text="No new save found (F5 saves while playing).", foreground=color("muted"))
-        self.l.refresh_states()
-        self.l.manual(on_exit=done, game=self.config_name)
+        def done(name):
+            if self.win.winfo_exists():
+                if name:
+                    self.l.state.set(name)
+                self._enter_state()
+                self.state_msg.configure(text=f"Selected {name}." if name else "No new save was made.")
+        capture(self.l, self.config_name, done)
 
     # ---- 3. rewards -------------------------------------------------------------------------------
     def _page_rewards(self):
@@ -259,6 +247,9 @@ class NewGameWizard:
                                 if name.startswith(AUTO_PREFIX) else ""))
 
     def start(self):
+        if not self.state_box.get():
+            self.go(1)
+            return
         self.l.select_game(self.config_name)
         if self.state_box.get():
             self.l.state.set(self.state_box.get())

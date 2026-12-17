@@ -14,9 +14,9 @@ from src.tools import config_edit as ce
 
 # CLI flags the launcher deliberately doesn't show (test/dev aids, or handled by other controls)
 NOT_IN_FORM = {
-    "train": {"--config", "--state", "--resume", "--checkpoint", "--stop-file", "--runs-dir"},
+    "train": {"--config", "--state", "--resume", "--checkpoint", "--stop-file", "--runs-dir", "--goal"},
     "watch": {"--run", "--checkpoint", "--state", "--config", "--model", "--list", "--max-steps"},
-    "play": {"--config", "--state", "--frames", "--record-trace"},
+    "play": {"--config", "--state", "--frames", "--record-trace", "--pick-start", "--teach-goal", "--test-goal"},
 }
 
 
@@ -58,7 +58,7 @@ def test_only_changed_flags_are_passed():
 
 
 def test_bad_values_give_readable_errors():
-    with pytest.raises(ValueError, match="Parallel emulators"):
+    with pytest.raises(ValueError, match="AI players"):
         options.train_args({**options.defaults("train"), "n_envs": 40}, "g")
     with pytest.raises(ValueError, match="Training length"):
         options.train_args({**options.defaults("train"), "timesteps": "lots"}, "g")

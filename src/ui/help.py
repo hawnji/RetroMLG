@@ -58,33 +58,32 @@ HOTKEYS: list[tuple[str, list[tuple[str, str]]]] = [
 GETTING_STARTED = """\
 RetroMLG teaches an AI to play retro games, and lets you play them yourself.
 
-1. Add a game
-   Click 'Add ROMs...' (or drag ROM files onto the window), or use the 'New game wizard...' for a guided setup.
-   Any ROM of a supported console works. Versions RetroMLG doesn't have a setup for become custom games:
-   they start at power-on, so save a start state with F5 and pick it under 'Start at'.
-   Airstriker is included for free, so you can try everything straight away.
+1. Choose Airstriker to try the included game, or use Add game to import a ROM or ZIP.
+   Setup wizard walks you through making a starting save and choosing goals.
 
-2. Pick the game in the Game list at the top.
+2. Play game starts keyboard play. Use Enter to start, arrows to move and Z or X for actions.
+   Press F5 to save a starting point. Advanced lets you choose it under Start at.
 
-3. Train tab
-   Pick a Preset (Quick test is a good first try) and click 'Start training'.
-   A window shows the AI playing; a graph window shows how its score improves.
-   'Stop all' stops training safely: the AI is saved first.
-   'Continue from' lets you keep training an earlier run.
+3. Train new AI and Continue AI both ask you to choose a start before training.
+   Choose a save or play to the position you want and press F5. Confirm it to begin.
+   Balanced and 10 minutes are good first choices. Auto device uses CUDA when available.
+   Standard pauses play to learn. Smooth buffers video during updates.
+   Continuous (experimental) plays while learning from the previous batch.
+   Watch it learn opens a live view. Space pauses training, and Esc closes just the view.
+   The timer includes pauses. Save and stop ends training early and saves your AI.
 
-4. Watch agent tab
-   Pick a Trained run and click 'Watch' to see how well it plays. 'Graphs' shows its progress.
+4. Watch AI replays the selected save. Progress opens its training graphs.
+   Manage saves lets you pin, rename and back up runs. Train from an older checkpoint
+   to create a separate AI without losing the latest one.
+   Click Performance for CPU, RAM, GPU, VRAM and training speed over the last 1, 5 or 15 minutes.
 
-5. Play yourself tab
-   Play the game with your keyboard. Press F5 to save a state, then pick it under 'Start at'
-   so the AI starts training from that spot (for example a later level).
+5. Open AI goals to choose scoring, exploration or a guided target.
+   In Teach by playing, press F6 to mark the start and F7 at the finish.
+   Choose the value that changed, check the target, then test it before applying.
+   Detect values helps find score and lives. Edit rules adjusts rewards for new AIs.
 
-6. Edit rewards...
-   Decide what the AI gets points for (moving right, score going up) and what ends a try (losing a life).
-   Games without rewards still train: the AI is rewarded for curiosity (seeing new screens).
-   Not sure what to reward? 'Find rewards for me...' in there spots the score, how far you got and your
-   lives in the game's memory while you play a minute, then you tick what to use (or click 'Pick for me').
-   Or tick 'Find rewards by itself' on the Train tab and it guesses before training starts.
+6. Advanced opens the full controls for training, checkpoints, manual play and logs.
+   Simple mode takes you back to the library.
 
 Where things are saved
    Training runs, checkpoints and best-run videos: the runs folder ('Open runs folder' button).

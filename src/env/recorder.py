@@ -33,6 +33,7 @@ class EpisodeRecorder(gym.Wrapper):
         self._shape = None
         self._ret = 0.0
         self._last = None        # (frames, shape, return) of the last finished episode
+        self._thread = None
         self._jobs: queue.Queue | None = None  # one writer thread per env, started on first save
 
     def _grab(self) -> None:
@@ -64,7 +65,8 @@ class EpisodeRecorder(gym.Wrapper):
             return False
         if self._jobs is None:
             self._jobs = queue.Queue()
-            threading.Thread(target=self._writer, daemon=True).start()
+            self._thread = threading.Thread(target=self._writer, daemon=True)
+            self._thread.start()
         frames, shape, _ = self._last
         self._jobs.put((base, tuple(formats), fps, frames, shape))
         return True
@@ -73,6 +75,8 @@ class EpisodeRecorder(gym.Wrapper):
         while True:
             job = self._jobs.get()
             try:
+                if job is None:
+                    return
                 self._write(*job)
             finally:
                 self._jobs.task_done()
@@ -97,7 +101,10 @@ class EpisodeRecorder(gym.Wrapper):
             self._jobs.join()
 
     def close(self):
-        self.wait_saves()
+        if self._thread is not None:
+            self._jobs.put(None)
+            self._thread.join()
+            self._jobs = self._thread = None
         return self.env.close()
 
 

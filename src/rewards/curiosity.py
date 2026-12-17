@@ -16,6 +16,7 @@ game's own (config) reward; the intrinsic part is logged as rnd/* in logs/progre
 from __future__ import annotations
 
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 import torch
@@ -183,7 +184,7 @@ class VecRND(VecEnvWrapper):
                     "obs_rms": (self.obs_rms.mean, self.obs_rms.var, self.obs_rms.count),
                     "ret_rms": (self.ret_rms.mean, self.ret_rms.var, self.ret_rms.count)}, path)
 
-    def load(self, path: str | Path) -> None:
+    def load(self, path: str | Path | BinaryIO) -> None:
         s = torch.load(path, map_location=self.device, weights_only=False)
         self.net.load_state_dict(s["net"])
         self.opt.load_state_dict(s["opt"])

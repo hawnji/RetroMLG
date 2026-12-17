@@ -1,20 +1,43 @@
 RetroMLG for Windows
 ====================
 
-Double-click RetroMLG.exe. Everything is done with buttons; hover over any setting (or its (?))
-for an explanation.
-The first time, a welcome screen explains the buttons and offers the New game wizard or a free
-demo game. "Help (F1)" (bottom row) lists every hotkey and shows the version number; mention it
-when you report a problem. If something goes wrong, a popup says what happened and how to fix it
-("Copy details" copies the technical part).
+Double-click RetroMLG.exe and choose Airstriker to try the included game.
+Use Add game for your ROMs or ZIP files. Press F1 for keyboard controls.
 
-New game?  Click "New game wizard..." (top right). It walks you through:
+Play game    Enter starts, arrows move, Z and X are action buttons.
+Train new AI or Continue AI
+             Pick a saved position or play to a new starting point. Press F5 in the game
+             to save and return. Confirm the position before training. Esc cancels capture.
+             Start with Balanced and 10 minutes. Space pauses training, Esc hides the live view.
+             The timer keeps counting during pauses. Save and stop finishes early.
+Manage saves Rename and pin AIs, watch checkpoints, branch from an earlier save or back up a run.
+             Extract your own ZIP under runs/ without replacing any existing game/run folders.
+             Keep your game files separately. The launcher remembers names and pins locally.
+Performance  Click any meter for 1, 5 or 15 minutes of hardware readings and training speed.
+             Live progress opens charts for reward and attempt length.
+Watch AI     Pick a saved AI to watch it play. Progress shows its training history.
+AI goals     Choose scoring, exploration or a guided target. Use Detect values for new games.
+             In Teach by playing press F6 at the start and F7 at the finish. Pick a changed
+             value and check the target. Test for 30 seconds, then Apply goal.
+             Progress shows completion rate, best progress and fastest finish.
+Standard     Wait for each learning update (default).
+Smooth       Buffer the picture while learning. Playback can lag the game.
+Continuous   Play while learning from the last batch. Experimental, can change learning quality.
+Advanced     Open the full controls and logs. Simple mode returns to your games.
+
+The top bar shows usage across the computer. N/A means the driver cannot report a reading.
+Auto device uses NVIDIA CUDA when the build and driver support it, otherwise CPU.
+Other applications can also use the GPU.
+Light uses one player and skips video recording. Balanced uses up to four players.
+Maximum uses up to 16 players. These presets estimate capacity and do not impose hard limits.
+
+New game?  Click "Setup wizard". It walks you through:
   1. Add the game: pick your ROM file (or drag it onto the window).
   2. Where each try starts: play, press F5 at the spot, close the game.
   3. Rewards: set them up, or skip and let the AI learn by curiosity.
   4. Start training.
 
-The main window
+Advanced mode
 - Game: pick what to play. "Add ROMs..." adds games from ROM files or .zips; you can also drag
   ROM files onto the window, or onto RetroMLG.exe itself. The exact original dump of a known game
   (e.g. "Super Mario Bros. (World)") comes with a ready-made setup. Any other version (another region,

@@ -36,7 +36,7 @@ from stable_baselines3 import PPO
 from src.config import load_config
 from src.env.recorder import BestRecorder
 from src.env.sync import RESET_MODES
-from src.runs import list_models, model_steps, pick_model, run_of
+from src.runs import list_models, model_config, model_steps, pick_model, run_of
 from src.tools.video import RECORD_CHOICES, record_formats
 from src.env.vec import MAX_ENVS, make_vec_env
 
@@ -129,7 +129,7 @@ def main(argv=None) -> list[float]:
     cfg_run = run or run_of(model_path)
     if not a.config and not cfg_run:
         raise SystemExit("--config is required when --model is not inside a run dir")
-    cfg = load_config(a.config or cfg_run / "config.json")
+    cfg = load_config(a.config) if a.config else model_config(model_path, cfg_run)
     print(f"model: {model_path} ({model_steps(model_path) or 0:,} steps)")
     if a.state:
         cfg["state"] = a.state

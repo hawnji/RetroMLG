@@ -68,6 +68,22 @@ def write_state(path: Path, data: bytes) -> Path:
     return path
 
 
+def save_new(game: str, data: bytes) -> Path:
+    """Reserve the next F5 slot exclusively, including when two players are open."""
+    if not data:
+        raise ValueError("The emulator returned an empty save.")
+    payload = gzip.compress(data)
+    while True:
+        path = next_save_path(game)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("xb") as f:
+                f.write(payload)
+            return path
+        except FileExistsError:
+            continue
+
+
 def list_states(game: str) -> list[str]:
     """Your own states first (newest first), then the game's built-in ones."""
     own = sorted(game_dir(game).glob("*.state"), key=lambda p: p.stat().st_mtime, reverse=True)

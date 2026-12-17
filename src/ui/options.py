@@ -49,7 +49,7 @@ DEVICE = {"auto": "Auto (graphics card if available)", "cpu": "CPU only", "cuda"
 STEP_SUGGESTIONS = ("50k", "100k", "500k", "1M", "2M", "5M", "10M", "50M")
 
 TRAIN = [
-    Opt("n_envs", "Parallel emulators", "How many copies of the game the AI plays at once (1-16). More = faster "
+    Opt("n_envs", "AI players", "How many copies of the game the AI plays at once (1-16). More = faster "
         "learning, up to the number of CPU cores (you have %d)." % CPUS, "int", min(8, CPUS), "--n-envs", 8,
         lo=1, hi=16),
     Opt("timesteps", "Training length", "How many game steps to train for. 100k is a quick test, 1M a good "
@@ -60,6 +60,9 @@ TRAIN = [
         "ESC close it "
         "(training goes on).",
         "bool", True, "--watch", False),
+    Opt("training_mode", "Training mode", "Standard pauses to learn. Smooth buffers the view. Continuous learns while playing, with up to one batch of delay.",
+        "choice", "standard", "--training-mode", "standard",
+        choices={"standard": "Standard", "smooth": "Smooth viewing", "continuous": "Continuous (experimental)"}),
     Opt("view", "View", "How the live view lays out the emulators.", "choice", "grid", "--view", "grid",
         choices=VIEW),
     Opt("fullscreen", "Start fullscreen", "Open the window filling the whole screen. While it runs, F11 (or Alt+Enter) switches between fullscreen and a window, and ESC leaves fullscreen.", "bool", False, "--fullscreen", False),
@@ -83,6 +86,8 @@ TRAIN = [
         "videos folder.", "choice", "mp4", "--record", "mp4", choices=RECORD),
     Opt("live_graphs", "Open live graphs", "Show a window with reward over time while training.", "bool", True),
     # advanced
+    Opt("minutes", "Time limit (minutes)", "Stop and save when time or steps run out. 0 disables the timer.",
+        "int", 0, "--minutes", 0, lo=0, hi=10080, advanced=True),
     Opt("checkpoint_every", "Save a checkpoint every", "How often (in steps) a copy of the AI is saved, so "
         "you can watch or continue from that point later.", "steps", 100_000, "--checkpoint-every", 100_000,
         values=("50k", "100k", "250k", "500k", "1M"), advanced=True),

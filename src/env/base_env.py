@@ -55,7 +55,7 @@ def make_backend(cfg: dict) -> Backend:
     name = cfg["backend"]
     if name == "retro":
         from .retro_backend import RetroBackend
-        return RetroBackend(cfg["game"], cfg.get("state"))
+        return RetroBackend(cfg["game"], cfg.get("state"), power_on=cfg.get("_power_on", False))
     if name == "pyboy":
         from .pyboy_backend import PyBoyBackend
         return PyBoyBackend(cfg)
@@ -150,7 +150,10 @@ class RetroMLGEnv(gym.Env):
         self._frames.append(self._process(self.backend.frame()))
         self._steps += 1
         truncated = not terminated and self._steps >= self.max_steps
-        return self._obs(), total, terminated, truncated, {"vars": dict(self.vars)}
+        info = {"vars": dict(self.vars)}
+        if self.reward_fn.objective and (terminated or truncated):
+            info["goal"] = self.reward_fn.objective.report()
+        return self._obs(), total, terminated, truncated, info
 
     def save_state(self) -> bytes:
         return self.backend.save_state()

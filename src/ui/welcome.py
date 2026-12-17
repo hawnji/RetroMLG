@@ -8,13 +8,12 @@ from __future__ import annotations
 from src.ui.theme import color, heading_font
 
 TOUR = [
-    ("Add ROMs... / New game wizard...", "Add your games. The wizard walks you through everything step by step."),
-    ("Train tab", "Pick a preset and click 'Start training'. You'll see the AI play and a graph of its progress."),
-    ("Watch agent tab", "Watch a trained AI play, at any speed, and look at its graphs."),
-    ("Play yourself tab", "Play with your keyboard. F5 saves a state you can train from (for example level 2)."),
-    ("Edit rewards...", "What the AI gets points for. Optional: games without rewards learn by curiosity."),
-    ("Stop all", "Stops everything safely. Training saves the AI first."),
-    ("Help (F1)", "Every hotkey, a getting-started guide, and the version number."),
+    ("Add game", "Pick a game file or drag it onto the launcher. Airstriker is ready to try."),
+    ("Play game", "Use Enter to start, arrows to move, Z and X for actions."),
+    ("Train new AI", "Choose a start from a save, or play to the spot and press F5. Training saves automatically."),
+    ("Watch AI", "Watch a saved AI play. Progress opens its learning graphs."),
+    ("AI goals", "Choose how your AI earns points or let it explore."),
+    ("Advanced", "Find all the settings, checkpoints and logs here."),
 ]
 
 
@@ -80,6 +79,7 @@ class WelcomeWindow:
         demo = next((c for c in app.game_names() if "Airstriker" in c), None)
         if demo:
             app.select_game(demo)
+        app.set_mode(False)
         app.tabs.select(0)
         quick = next((n for n in app._preset_names("train")[0] if n.startswith("Quick test")), None)
         if quick:

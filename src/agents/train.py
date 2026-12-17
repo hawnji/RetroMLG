@@ -28,19 +28,28 @@ Games without a reward config train on curiosity (RND novelty bonus), see src/re
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import json
+import shutil
+import tempfile
+import zipfile
+from io import BytesIO
+from itertools import count
 import time
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList
 from stable_baselines3.common.logger import CSVOutputFormat, Logger, make_output_format
 
+from src.hardware import Monitor
 from src.config import RUNS_DIR, game_slug, load_config
-from src.runs import latest_model, model_steps, pick_model, run_of
+from src.runs import latest_model, model_config, model_steps, pick_model, run_of
 from src.manual.viewer import VIEWS
+from src.agents.pipeline import learn
 from src.agents.masked_buffer import FrozenMaskCallback, MaskedRolloutBuffer
 from src.env.states import as_list
 from src.env.recorder import BestRecorder
@@ -64,6 +73,14 @@ class WatchCallback(BaseCallback):
         self.n_envs, self.fps, self.title, self.view = n_envs, fps, title, view
         self.fullscreen = fullscreen
         self.viewer = None
+        self.monitor = None
+        self.mode = "standard"
+        self.learning = None
+        self.queue = deque()
+        self.last_frame = None
+        self.max_gap = self.gap_time = 0.0
+        self.draws = 0
+        self.control = None
         self.ep_ret = np.zeros(n_envs)
         self.last_ret = [None] * n_envs
         self.held = np.zeros(n_envs, dtype=bool)
@@ -81,7 +98,16 @@ class WatchCallback(BaseCallback):
         self.combos = None if table is None else np.array(table, dtype=np.int8)
         self.viewer.set_controller(self.console, buttons)
         self.limiter = RateLimiter(self.fps)
-        self._hook_optimizer()
+        self.t0, self.start_steps = time.perf_counter(), self.model.num_timesteps
+        self.monitor = Monitor()
+        self.display_clock = RateLimiter(self.fps)
+        if self.mode == "standard":
+            self._hook_optimizer()
+        else:
+            # Sample faster than playback. Cap memory especially for large multi-player grids.
+            capacity = max(2, min(int(self.fps * 2), (64 << 20) // max(1, sum(f.nbytes for f in frames))))
+            self.queue = deque(maxlen=capacity)
+            self.limiter = RateLimiter(self.fps * 1.65)
 
     def _hook_optimizer(self) -> None:
         """PPO stops the games every rollout to learn from them, which takes seconds. Without this the
@@ -102,6 +128,8 @@ class WatchCallback(BaseCallback):
         opt._retromlg_hooked = True
 
     def _on_rollout_end(self) -> None:
+        if self.mode != "standard":
+            return
         m = self.model
         n = getattr(m, "n_steps", 0) * self.n_envs
         batch = getattr(m, "batch_size", 0) or n
@@ -126,6 +154,32 @@ class WatchCallback(BaseCallback):
                dim=[True] * self.n_envs, status=f"steps {self.num_timesteps:,}  learning {frac:.0%}",
                banner="Learning from what it just played...", progress=frac)
 
+    def _display(self, frames, labels, focus, held, pads, status):
+        self.viewer.show(frames, labels, status=status, focus=focus, dim=held, pads=pads)
+        if frames:
+            now = time.perf_counter()
+            if self.last_frame is not None:
+                gap = now - self.last_frame
+                self.max_gap = max(self.max_gap, gap)
+                self.gap_time += max(0, gap - 0.1)
+            self.last_frame = now
+            self.draws += 1
+
+    def play_back(self):
+        v = self.viewer
+        if v.closed:
+            return
+        v.poll()
+        if v.closed:
+            v.close()
+            return
+        if v.hidden:
+            self.queue.clear()
+        if not v.paused and self.queue and self.display_clock.ready():
+            *frame, status = self.queue.popleft()
+            phase = ("   Update ready" if self.learning.done() else "   Learning") if self.learning else ""
+            self._display(*frame, phase.strip() + "  " + status)
+
     def _on_step(self) -> bool:
         from src.manual.viewer import pick_best
         self.ep_ret += self.locals["rewards"]
@@ -138,6 +192,8 @@ class WatchCallback(BaseCallback):
             return True
         self.viewer.poll()
         while self.viewer.paused and not self.viewer.closed:
+            if self.control and self.control.finished():
+                return False
             self.viewer.show([], status="[PAUSED]")
             self.viewer.tick(15)
             self.viewer.poll()
@@ -146,46 +202,105 @@ class WatchCallback(BaseCallback):
             labels = [f"#{i} DONE R {self.last_ret[i]:.1f}" if self.held[i] else
                       f"#{i} R {self.ep_ret[i]:.1f}" + (f" (last {self.last_ret[i]:.1f})"
                       if self.last_ret[i] is not None else "") for i in range(self.n_envs)]
-            sps = self.num_timesteps / max(1e-6, time.perf_counter() - self.t0)
+            sps = (self.num_timesteps - self.start_steps) / max(1e-6, time.perf_counter() - self.t0)
             waiting = f"  waiting {self.held.sum()}/{self.n_envs}" if self.held.any() else ""
             self.frames, self.labels = frames, labels
             if self.viewer.show_pad and "actions" in self.locals:
                 from src.manual.controller import action_pads
                 self.pads = action_pads(self.locals["actions"], self.combos, self.n_envs)
-            self.viewer.show(frames, labels, status=f"steps {self.num_timesteps:,}  {sps:,.0f} steps/s{waiting}",
-                             focus=self.focus, dim=list(self.held), pads=self.pads)
+            sample = self.monitor.sample
+            hardware = "  " + sample.compact() if sample else ""
+            version = self.model._n_updates // max(1, self.model.n_epochs)
+            fill = self.model.rollout_buffer.pos / self.model.n_steps
+            status = f"v{version}  batch {fill:.0%}  {self.num_timesteps:,} steps  {sps:,.0f}/s{waiting}{hardware}"
+            if self.mode == "standard" or self.viewer.hidden:
+                self.queue.clear()
+                self._display(frames, labels, self.focus, list(self.held), self.pads, status)
+            else:
+                self.queue.append(([f.copy() for f in frames], labels, self.focus, list(self.held), self.pads, status))
             if self.viewer.closed:
                 self.viewer.close()
+        if self.mode != "standard":
+            self.play_back()
         return True
 
     def _on_training_end(self) -> None:
+        self.close()
+
+    def close(self):
+        if self.monitor:
+            self.monitor.stop.set()
         if self.viewer and not self.viewer.closed:
             self.viewer.close()
+        self.viewer = None
 
 
-class CuriosityCallback(BaseCallback):
-    """Logs rnd/* to progress.csv every rollout and saves the RND state next to each checkpoint."""
+def save_model(model, path: Path, cfg: dict, rnd: VecRND | None) -> None:
+    """Publish a complete, self-contained snapshot with a single same-volume rename."""
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        model.save(staged)
+        with zipfile.ZipFile(staged, "a") as archive:
+            archive.writestr("config.json", json.dumps(cfg, indent=2))
+            if rnd is not None:
+                rnd_file = Path(tmp) / "rnd.pt"
+                rnd.save(rnd_file)
+                archive.write(rnd_file, "rnd.pt")
+        if model_steps(staged) != model.num_timesteps:
+            raise ValueError(f"Invalid saved model: {path}")
+        staged.replace(path)
+        if path.name == "final_model.zip":
+            # Compatibility copies. New readers always use the settings inside the ZIP.
+            settings = Path(tmp) / "config.json"
+            settings.write_text(json.dumps(cfg, indent=2))
+            settings.replace(path.parent / settings.name)
+            if rnd is not None:
+                rnd_file.replace(path.parent / "rnd.pt")
 
-    def __init__(self, rnd: VecRND, save_path: Path):
+
+def restore_curiosity(rnd: VecRND, model: Path) -> None:
+    with zipfile.ZipFile(model) as archive:
+        if "rnd.pt" in archive.namelist():
+            rnd.load(BytesIO(archive.read("rnd.pt")))
+            print(f"curiosity state loaded from {model}")
+            return
+        legacy = "config.json" not in archive.namelist()
+    # Old releases wrote only a run-wide state. It cannot be dated to an earlier checkpoint.
+    sidecar = model.with_name("rnd.pt")
+    if legacy and model.name == "final_model.zip" and sidecar.is_file():
+        rnd.load(sidecar)
+        print(f"legacy curiosity state loaded from {sidecar}")
+    else:
+        print("No matching curiosity snapshot. Starting curiosity fresh.")
+
+
+class SnapshotCallback(BaseCallback):
+    def __init__(self, every: int, folder: Path, cfg: dict, rnd: VecRND | None):
         super().__init__()
-        self.rnd, self.save_path = rnd, save_path
+        self.every, self.folder, self.cfg, self.rnd = every, folder, cfg, rnd
 
     def _on_step(self) -> bool:
+        if self.n_calls % self.every == 0:
+            path = self.folder / f"ppo_{self.num_timesteps}_steps.zip"
+            save_model(self.model, path, self.cfg, self.rnd)
         return True
 
     def _on_rollout_end(self) -> None:
-        for k, v in self.rnd.pop_stats().items():
-            self.logger.record(f"rnd/{k}", v)
-        self.rnd.save(self.save_path)
+        if self.rnd is not None:
+            for k, v in self.rnd.pop_stats().items():
+                self.logger.record(f"rnd/{k}", v)
 
 
-def rnd_state_for(model_path: str | Path) -> Path | None:
-    """rnd.pt saved by a run, found from one of its model files (final_model.zip or checkpoints/*.zip)."""
-    p = Path(model_path).resolve()
-    for d in (p.parent, p.parent.parent):
-        if (d / "rnd.pt").exists():
-            return d / "rnd.pt"
-    return None
+def reserve_dir(parent: Path, name: str) -> Path:
+    """Atomically reserve a unique run or resume directory, even for simultaneous starts."""
+    for i in count():
+        path = parent / (name if i == 0 else f"{name}-{i:04d}")
+        try:
+            path.mkdir(parents=True)
+            return path
+        except FileExistsError:
+            continue
+
 
 class RecordBestCallback(BaseCallback):
     """Saves a video of each new best episode (see src/env/recorder.py)."""
@@ -201,25 +316,60 @@ class RecordBestCallback(BaseCallback):
         return True
 
 
-class StopFileCallback(BaseCallback):
-    """Stop cleanly (model still saved) once `path` exists. The launcher uses it as a Stop button."""
-
-    def __init__(self, path: str):
+class GoalLog(BaseCallback):
+    def __init__(self, output, goal):
+        from src.rewards.goals import describe
         super().__init__()
-        self.path = Path(path)
+        self.output, self.name = output, describe(goal)
 
-    def _on_step(self) -> bool:
-        if self.n_calls % 64 or not self.path.exists():
-            return True
-        print("stop requested, saving model")
-        return False
+    def _on_step(self):
+        for info in self.locals["infos"]:
+            if "goal" in info:
+                print(json.dumps({"step": self.num_timesteps, "name": self.name, **info["goal"]}),
+                      file=self.output, flush=True)
+        return True
+
+
+class SessionControl(BaseCallback):
+    """Wall-clock limit, cooperative save/stop, and low-frequency launcher updates."""
+
+    def __init__(self, stop_file, minutes):
+        super().__init__()
+        self.path = Path(stop_file) if stop_file else None
+        self.limit = minutes * 60
+        self.attempts, self.best = 0, None
+        self.next_report = 0
+
+    def _on_training_start(self):
+        self.started, self.initial = time.monotonic(), self.model.num_timesteps
+
+    def finished(self):
+        return bool((self.limit and time.monotonic() - self.started >= self.limit)
+                    or (self.path and self.path.exists()))
+
+    def _on_step(self):
+        for info in self.locals["infos"]:
+            if "episode" in info:
+                self.attempts += 1
+                score = float(info["episode"]["r"])
+                self.best = score if self.best is None else max(self.best, score)
+        elapsed = time.monotonic() - self.started
+        if self.path and elapsed >= self.next_report:
+            speed = (self.num_timesteps - self.initial) / max(0.01, elapsed)
+            version = self.model._n_updates // max(1, self.model.n_epochs)
+            fill = (self.model.rollout_buffer.pos + 1) / self.model.n_steps
+            print("RETRO_STATUS " + json.dumps([self.num_timesteps, round(elapsed), round(speed),
+                                               self.attempts, self.best, version, fill]), flush=True)
+            self.next_report = elapsed + 1
+        if (self.limit and elapsed >= self.limit) or (self.n_calls % 8 == 0 and self.finished()):
+            print("session ended, saving model")
+            return False
+        return True
 
 
 def _keep_states(cfg: dict, run_dir: Path) -> None:
     """Copy the run's own start states into the run dir and point the saved config at the copies, so
     the run can be watched later even if states/ changes. Built-in states stay as names."""
-    import shutil
-
     from src.env.states import find_state, game_dir
     names = as_list(cfg.get("state"))
     if not names:
@@ -232,8 +382,15 @@ def _keep_states(cfg: dict, run_dir: Path) -> None:
         elif src.parent == game_dir(cfg["game"]) or Path(n).suffix == ".state":
             dst = run_dir / "states" / src.name
             dst.parent.mkdir(exist_ok=True)
-            shutil.copyfile(src, dst)
-            kept.append(str(dst))
+            for i in count():
+                candidate = dst if not i else dst.with_name(f"{dst.stem}-{i}{dst.suffix}")
+                try:
+                    with src.open("rb") as source, candidate.open("xb") as target:
+                        shutil.copyfileobj(source, target)
+                    kept.append(str(candidate.resolve()))
+                    break
+                except FileExistsError:
+                    continue
         else:
             kept.append(n)
     cfg["state"] = kept if len(kept) > 1 else kept[0]
@@ -261,6 +418,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-envs", type=int, default=8, help=f"parallel emulators, 1..{MAX_ENVS}")
     p.add_argument("--frame-skip", type=int, default=None,
                    help="frames per agent action (higher = faster emulation, coarser control)")
+    p.add_argument("--goal", type=json.loads, help="guided goal as JSON, or {} for original scoring")
+    p.add_argument("--training-mode", choices=("standard", "smooth", "continuous"), default="standard")
     p.add_argument("--watch", action="store_true", help="show all envs live in a tiled window")
     p.add_argument("--view", choices=VIEWS, default="grid",
                    help="watch layout: grid, spotlight (best instance large) or solo (best only); V cycles")
@@ -279,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--auto-rewards", action="store_true",
                    help="game has no reward rules: find score/progress/lives first and save them to its config "
                         "(src/rewards/auto_find.py)")
-    p.add_argument("--curiosity-coef", type=float, default=1.0, help="weight of the novelty bonus")
+    p.add_argument("--curiosity-coef", type=float, default=None, help="weight of the novelty bonus")
     p.add_argument("--record", choices=RECORD_CHOICES, default="mp4",
                    help="save each new best episode as video in <run>/videos (off to disable)")
     p.add_argument("--record-keep", type=int, default=5, help="newest best-run videos to keep (0 = all)")
@@ -293,6 +452,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="auto")
     p.add_argument("--runs-dir", default=str(RUNS_DIR))
+    p.add_argument("--minutes", type=int, default=0, help="also stop after this many minutes (0 disables timer)")
     p.add_argument("--stop-file", default=None, help="training stops and saves when this file appears")
     return p
 
@@ -332,88 +492,132 @@ def find_rewards_first(config: str, state: str | None) -> dict | None:
 
 def main(argv=None) -> Path:
     a = parse_args(argv)
+    import torch
+    if a.device.startswith("cuda") and not torch.cuda.is_available():
+        raise ValueError("CUDA is unavailable. Use the CUDA edition with an NVIDIA driver or choose CPU.")
     model_path, src_run, in_place = resolve_resume(a)
     if not a.config and not src_run:
         raise SystemExit("--config is required (unless --resume points into a run dir)")
-    cfg = load_config(a.config or (src_run / "config.json"))
+    cfg = load_config(a.config) if a.config else model_config(model_path, src_run)
+    if in_place and a.config:
+        in_place = False  # a different game or reward config must not replace the source run
+    if a.minutes < 0:
+        raise ValueError("--minutes cannot be negative")
+    if a.n_steps is not None and a.n_steps < 1:
+        raise ValueError("--n-steps must be positive")
     if a.auto_rewards and not model_path and a.config and not cfg["reward"]["rules"]:
         cfg = find_rewards_first(a.config, a.state) or cfg
+    if a.goal is not None:
+        cfg["goal"] = a.goal
     if a.frame_skip:
         cfg["frame_skip"] = a.frame_skip
+    if cfg.get("goal"):
+        from src.rewards.goals import validate_goal
+        validate_goal(cfg, cfg["goal"])
+        a.curiosity = "off"
     if a.state:
         cfg["state"] = as_list(a.state)
     slug = game_slug(cfg)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     if in_place:
-        run_dir, monitor_dir, log_dir = src_run, src_run / "monitor" / f"resume-{stamp}", src_run / "logs"
+        run_dir, log_dir = src_run, src_run / "logs"
+        monitor_dir = reserve_dir(run_dir / "monitor", f"resume-{stamp}")
+        stamp = monitor_dir.name.removeprefix("resume-")
+        legacy = run_dir / "legacy_config.json"
+        if not legacy.exists():
+            shutil.copyfile(run_dir / "config.json", legacy)
         (run_dir / f"args-resume-{stamp}.json").write_text(json.dumps(vars(a), indent=2))
     else:
-        run_dir = Path(a.runs_dir) / slug / stamp
+        run_dir = reserve_dir(Path(a.runs_dir) / slug, stamp)
         monitor_dir, log_dir = run_dir / "monitor", run_dir / "logs"
         meta = {**vars(a), "resumed_from": str(model_path)} if model_path else vars(a)
-        run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "args.json").write_text(json.dumps(meta, indent=2))
     for d in (monitor_dir, log_dir, run_dir / "checkpoints"):
         d.mkdir(parents=True, exist_ok=True)
     _keep_states(cfg, run_dir)
-    if not (run_dir / "config.json").exists():
-        (run_dir / "config.json").write_text(json.dumps({k: v for k, v in cfg.items() if k != "_path"}, indent=2))
+    cfg.pop("_path", None)
+    curiosity = resolve_mode(cfg, a.curiosity)
+    coef = cfg["reward"].get("curiosity_coef", 1.0) if a.curiosity_coef is None else a.curiosity_coef
+    cfg["reward"] = {**cfg["reward"], "curiosity": curiosity, "curiosity_coef": coef}
+    if not in_place:
+        (run_dir / "config.json").write_text(json.dumps(cfg, indent=2))
     print(f"run dir: {run_dir}")
     if model_path:
         print(f"resuming from {model_path} ({model_steps(model_path) or 0:,} steps)"
               + ("" if in_place else ", as a new run"))
 
+    with ExitStack() as cleanup:
+        _train(a, cfg, model_path, run_dir, monitor_dir, stamp if in_place else None, cleanup)
+    print(f"saved {run_dir / 'final_model.zip'}")
+    return run_dir
+
+
+def _train(a, cfg, model_path, run_dir, monitor_dir, resume_stamp, cleanup: ExitStack):
     formats = record_formats(a.record)
     env = make_vec_env(cfg, a.n_envs, seed=a.seed, monitor_dir=str(monitor_dir), reset_mode=a.reset_mode,
                        record=bool(formats))
+    cleanup.callback(env.close)
     recorder = BestRecorder(env, run_dir / "videos", formats, fps=60 / cfg["frame_skip"], keep=a.record_keep)
-    curiosity = resolve_mode(cfg, a.curiosity)
+    cleanup.callback(recorder.finish)
+    curiosity, coef = cfg["reward"]["curiosity"], cfg["reward"]["curiosity_coef"]
     rnd = None
     if curiosity != "off":
-        rnd = env = VecRND(env, curiosity, a.curiosity_coef, frame_channels=1 if cfg["obs"]["grayscale"] else 3,
+        rnd = env = VecRND(env, curiosity, coef, frame_channels=1 if cfg["obs"]["grayscale"] else 3,
                            device=a.device, seed=a.seed)
-        state = (src_run / "rnd.pt") if src_run and (src_run / "rnd.pt").exists() else \
-            (rnd_state_for(model_path) if model_path else None)
-        if state:
-            rnd.load(state)
-            print(f"curiosity state loaded from {state}")
-    print(f"curiosity: {curiosity}" + ("" if curiosity == "off" else f" (coef {a.curiosity_coef})"))
+        if model_path:
+            restore_curiosity(rnd, model_path)
+    print(f"curiosity: {curiosity}" + ("" if curiosity == "off" else f" (coef {coef})"))
     hp = {**PPO_DEFAULTS, **cfg.get("train", {})}
     if a.n_steps:
         hp["n_steps"] = a.n_steps
     hp["batch_size"] = min(hp["batch_size"], hp["n_steps"] * a.n_envs)
     if model_path:
-        model = PPO.load(model_path, env=env, device=a.device, rollout_buffer_class=MaskedRolloutBuffer)
+        overrides = {"n_steps": a.n_steps} if a.n_steps is not None else {}
+        model = PPO.load(model_path, env=env, device=a.device, rollout_buffer_class=MaskedRolloutBuffer,
+                         **overrides)
+        model.batch_size = min(model.batch_size, model.n_steps * a.n_envs)
     else:
         model = PPO("CnnPolicy", env, seed=a.seed, device=a.device, verbose=0,
                     rollout_buffer_class=MaskedRolloutBuffer, **hp)
 
-    model.set_logger(make_logger(log_dir, stamp if in_place else None))
+    cfg["train"] = {**cfg.get("train", {}), "n_steps": model.n_steps, "batch_size": model.batch_size}
+    logger = make_logger(run_dir / "logs", resume_stamp)
+    cleanup.callback(logger.close)
+    model.set_logger(logger)
 
-    callbacks = [CheckpointCallback(max(1, a.checkpoint_every // a.n_envs), str(run_dir / "checkpoints"), "ppo")]
+    callbacks = [SnapshotCallback(max(1, a.checkpoint_every // a.n_envs), run_dir / "checkpoints", cfg, rnd)]
+    if cfg.get("goal"):
+        log = cleanup.enter_context((run_dir / "goals.jsonl").open("a", encoding="utf8"))
+        callbacks.append(GoalLog(log, cfg["goal"]))
     if a.reset_mode == "sync":
         callbacks.append(FrozenMaskCallback())
-    if rnd is not None:
-        callbacks.append(CuriosityCallback(rnd, run_dir / "rnd.pt"))
     if formats:
         callbacks.append(RecordBestCallback(recorder))
-    if a.stop_file:
-        callbacks.append(StopFileCallback(a.stop_file))
+    control = SessionControl(a.stop_file, a.minutes)
+    if a.stop_file or a.minutes:
+        callbacks.append(control)
+    watch = None
     if a.watch:
-        callbacks.append(WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {slug}", a.view, a.fullscreen,
-                                       a.controller, cfg["console"]))
+        watch = WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {game_slug(cfg)}", a.view, a.fullscreen,
+                              a.controller, cfg["console"])
+        watch.mode = a.training_mode
+        watch.control = control if a.stop_file or a.minutes else None
+        callbacks.append(watch)
+        cleanup.callback(watch.close)
+    print(f"training mode: {a.training_mode}, learner: {model.device}")
+    started, initial = time.perf_counter(), model.num_timesteps
     try:
-        model.learn(a.timesteps, callback=CallbackList(callbacks), reset_num_timesteps=model_path is None)
+        learn(model, a.timesteps, CallbackList(callbacks), model_path is None, a.training_mode, watch)
     except KeyboardInterrupt:
         print("interrupted, saving model")
-    finally:
-        model.save(run_dir / "final_model")
-        if rnd is not None:
-            rnd.save(run_dir / "rnd.pt")
-        recorder.finish()
-        env.close()
-    print(f"saved {run_dir / 'final_model.zip'}")
-    return run_dir
+    elapsed = time.perf_counter() - started
+    metrics = dict(mode=a.training_mode, device=str(model.device), seconds=elapsed,
+                   steps=model.num_timesteps-initial, steps_per_second=(model.num_timesteps-initial)/elapsed,
+                   draws=watch.draws if watch else 0, max_frame_gap=watch.max_gap if watch else None,
+                   stall_seconds=watch.gap_time if watch else None, updates=model._n_updates)
+    save_model(model, run_dir / "final_model.zip", cfg, rnd)
+    filename = f"metrics-{resume_stamp}.json" if resume_stamp else "metrics.json"
+    (run_dir / filename).write_text(json.dumps(metrics, indent=2))
 
 
 if __name__ == "__main__":

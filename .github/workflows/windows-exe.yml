@@ -38,8 +38,28 @@ jobs:
           path: dist-wheels/*.whl
           retention-days: 1  # only needed by the exe job below; deleted at the end of the run
 
-  exe:
+  release-draft:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: stable-retro-wheel
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "RetroMLG $GITHUB_REF_NAME" --notes-file packaging/release.md
+          fi
+
+  exe:
+    needs: [stable-retro-wheel, release-draft]
+    if: ${{ !cancelled() && needs.stable-retro-wheel.result == 'success' && needs.release-draft.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["cpu","cuda"]' || '["cpu"]') }}
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -47,6 +67,9 @@ jobs:
     env:
       SDL_VIDEODRIVER: dummy
       SDL_AUDIODRIVER: dummy
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      PIP_NO_CACHE_DIR: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,7 +87,9 @@ jobs:
           Set-Content -Encoding utf8 src/_build.py "TAG = `"$tag`"`nCOMMIT = `"${{ github.sha }}`"`nDATE = `"$date`"`n"
           Get-Content src/_build.py
       - name: Build exe
-        run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1
+        run: |
+          $cuda = '${{ matrix.edition }}' -eq 'cuda'
+          ./packaging/build_windows.ps1 -Cuda:$cuda -SplitArchive:$cuda
       - name: Tests on Windows (source)
         run: python -m pytest -q
       - name: Smoke-test the exe (train 2 envs, watch, resume, graphs)
@@ -97,8 +122,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "resume exited $LASTEXITCODE" }
           & $exe graphs --run $run.FullName --text | Out-Host
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "graphs exited $LASTEXITCODE" }
-          Remove-Item -Recurse -Force dist\RetroMLG\runs\*, dist\RetroMLG\retromlg.log -ErrorAction SilentlyContinue
-          Compress-Archive -Force -Path dist\RetroMLG -DestinationPath dist\RetroMLG-windows.zip
       - if: "!startsWith(github.ref, 'refs/tags/v')"  # tag runs attach it to the Release instead
         uses: actions/upload-artifact@v4
         with:
@@ -106,9 +129,27 @@ jobs:
           path: dist/RetroMLG-windows.zip
           retention-days: 1
       - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/RetroMLG-windows.zip
+        name: Upload clean pre-test archive to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ('${{ matrix.edition }}' -eq 'cuda') {
+            $files = (Get-ChildItem dist/RetroMLG-CUDA.7z.*).FullName
+          } else {
+            $files = @('dist/RetroMLG-windows.zip')
+          }
+          gh release upload $env:GITHUB_REF_NAME @files --clobber
+
+  publish:
+    needs: exe
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
   cleanup:
     # Delete the ~115 MB wheel artifact as soon as the exe job is done (pass or fail).

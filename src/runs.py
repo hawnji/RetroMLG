@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import csv
 import json
-import re
 import zipfile
+import zlib
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-
-_CKPT = re.compile(r"_(\d+)_steps\.zip$")
 
 
 @dataclass(frozen=True)
@@ -30,34 +29,74 @@ class SavedModel:
         return f"final ({steps})" if self.final else f"checkpoint {steps}"
 
 
-def model_steps(path: Path) -> int | None:
-    """Timesteps stored in an SB3 model zip: from the checkpoint name, else from its saved data."""
-    m = _CKPT.search(path.name)
-    if m:
-        return int(m.group(1))
+@lru_cache(maxsize=512)
+def _checked_steps(path: Path, size: int, modified: int) -> int | None:
+    # Cache by file version so refreshing the launcher doesn't re-read every policy.
     try:
         with zipfile.ZipFile(path) as z:
-            return int(json.loads(z.read("data"))["num_timesteps"])
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            if not {"data", "policy.pth", "policy.optimizer.pth"}.issubset(z.namelist()):
+                return None
+            if any(z.getinfo(name).file_size == 0 for name in ("policy.pth", "policy.optimizer.pth")):
+                return None
+            if "config.json" in z.namelist():
+                from src.config import validate
+                validate(json.loads(z.read("config.json")))
+            steps = json.loads(z.read("data"))["num_timesteps"]
+            if type(steps) is int and steps >= 0 and z.testzip() is None:
+                return steps
+    except (OSError, KeyError, AttributeError, TypeError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+        pass
+    return None
+
+
+def model_steps(path: Path) -> int | None:
+    """Use the actual SB3 metadata, never the name of a possibly interrupted save."""
+    try:
+        stat = path.stat()
+    except OSError:
         return None
+    return _checked_steps(path, stat.st_size, stat.st_mtime_ns)
+
+
+def model_config(model: Path, run: Path) -> dict:
+    """Read the settings at the time of this save, including for older branches."""
+    from src.config import load_config, validate
+
+    with zipfile.ZipFile(model) as archive:
+        if "config.json" in archive.namelist():
+            cfg = json.loads(archive.read("config.json"))
+            validate(cfg)
+        else:
+            legacy = run / "legacy_config.json"
+            cfg = load_config(legacy if legacy.exists() else run / "config.json")
+
+    # A restored backup must use its own copies even when the old run still exists.
+    def local(name):
+        p = Path(name)
+        copy = run / "states" / p.name
+        if p.suffix == ".state" and p.parent.name == "states" and copy.is_file():
+            return str(copy.resolve())
+        return name
+
+    state = cfg.get("state")
+    if state:
+        cfg["state"] = [local(n) for n in state] if isinstance(state, list) else local(state)
+    return cfg
 
 
 def list_models(run: Path) -> list[SavedModel]:
-    """Every saved model in a run, newest (most trained) first."""
+    """Complete models only, most trained first. Final wins ties."""
     run = Path(run)
-    models = [SavedModel(p, model_steps(p), False) for p in (run / "checkpoints").glob("*.zip")]
-    if (run / "final_model.zip").exists():
-        models.append(SavedModel(run / "final_model.zip", model_steps(run / "final_model.zip"), True))
-    # Most steps first; final wins a tie with a checkpoint of the same step count.
-    models.sort(key=lambda m: (m.steps if m.steps is not None else -1, m.final, m.path.stat().st_mtime),
-                reverse=True)
-    return models
+    final = run / "final_model.zip"
+    paths = [final, *sorted((run / "checkpoints").glob("*.zip"), reverse=True)]
+    models = [SavedModel(p, steps, p == final) for p in paths if (steps := model_steps(p)) is not None]
+    return sorted(models, key=lambda m: m.steps, reverse=True)
 
 
 def latest_model(run: Path) -> Path:
     models = list_models(run)
     if not models:
-        raise FileNotFoundError(f"no model in {run}")
+        raise FileNotFoundError(f"no intact model in {run}")
     return models[0].path
 
 
@@ -65,7 +104,7 @@ def pick_model(run: Path, which: str | int | None = None) -> Path:
     """which: None/'latest' (most trained), 'final', or a step count (nearest checkpoint at or below it)."""
     models = list_models(run)
     if not models:
-        raise FileNotFoundError(f"no model in {run}")
+        raise FileNotFoundError(f"no intact model in {run}")
     if which in (None, "", "latest"):
         return models[0].path
     if which == "final":

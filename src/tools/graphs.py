@@ -96,7 +96,7 @@ class Chart:
         c = self.canvas
         c.delete("all")
         sx, sy, (x0, x1, lo, hi), (w, h) = self._scale()
-        label = self.title + (f"   (line: average of last {self.window} episodes)" if len(self.y) else "")
+        label = self.title + (f"   /   {self.window}-attempt average" if len(self.y) else "")
         c.create_text(self.PAD_L, 6, anchor="nw", text=label, fill=TEXT, font=(FONT, 10, "bold"))
         for t in nice_ticks(lo, hi, 5):
             y = sy(t)
@@ -174,34 +174,63 @@ class GraphWindow:
         import tkinter as tk
         from tkinter import ttk
         self.run = Path(run)
+        if master is None:
+            master = getattr(tk, "_default_root", None)
         self.win = tk.Toplevel(master) if master is not None else tk.Tk()
+        self._timer = None
+        self.win.bind("<Destroy>", self._destroyed, add="+")
         use_theme(self.win if master is None else None)
         self.win.title(f"RetroMLG graphs: {self.run.parent.name}/{self.run.name}")
         self.win.configure(bg=SURFACE)
-        self.win.minsize(560, 420)
+        self.win.minsize(680, 480)
+        self.win.geometry("780x540")
         self.stats = ttk.Label(self.win, text="", background=SURFACE, foreground=TEXT, padding=(10, 8))
         self.stats.pack(fill="x")
-        self.reward = Chart(self.win, "Episode reward")
+        self.goal_stats = ttk.Label(self.win, background=SURFACE, foreground=BLUE, padding=(10, 4))
+        self.reward = Chart(self.win, "Reward per attempt")
         self.reward.canvas.pack(fill="both", expand=True, padx=8)
-        self.length = Chart(self.win, "Episode length (steps)", height=160)
+        self.length = Chart(self.win, "Steps per attempt", height=160)
         self.length.canvas.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        ttk.Label(self.win, text="Training steps   •   Dots show attempts   •   Hover over a chart for details",
+                  background=SURFACE, foreground=TEXT_2, padding=(14, 6)).pack(fill="x")
         self.alive = True
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self._sig = None
-        self.refresh()
+        self._timer = self.win.after_idle(self.refresh)
 
     def _signature(self):
-        return tuple(sorted((str(p), p.stat().st_size) for p in (self.run / "monitor").rglob("*.monitor.csv")))
+        files = list((self.run / "monitor").rglob("*.monitor.csv"))
+        if (self.run / "goals.jsonl").exists():
+            files.append(self.run / "goals.jsonl")
+        return tuple(sorted((str(p), p.stat().st_size) for p in files))
+
+    def _destroyed(self, event):
+        if event.widget == self.win:
+            self.alive = False
+            self._cancel()
+
+    def _cancel(self):
+        if self._timer is not None:
+            self.win.after_cancel(self._timer)
+            self._timer = None
 
     def refresh(self):
         if not self.alive:
             return
+        self._cancel()
+        self._timer = self.win.after(REFRESH_MS, self.refresh)
         try:
             sig = self._signature()
         except OSError:
             sig = None
         if sig != self._sig:
             self._sig = sig
+            from src.rewards.goals import summary as goal_summary
+            report = goal_summary(self.run / "goals.jsonl")
+            if report:
+                self.goal_stats.configure(text=report)
+                if not self.goal_stats.winfo_manager():
+                    self.goal_stats.pack(fill="x", after=self.stats)
             ep = load_episodes(self.run)
             win = smooth_window(len(ep))
             self.reward.set_data(ep.steps, ep.rewards, win, ep.sessions)
@@ -209,15 +238,14 @@ class GraphWindow:
             s = summary(ep)
             self.stats.configure(text="No finished episodes yet. The graphs update as training runs."
                                  if not s["episodes"] else
-                                 f"{s['episodes']:,} episodes   {s['timesteps']:,} timesteps   "
-                                 f"best reward {s['best_reward']:.1f}   " +
-                                 "   ".join(f"{k.replace('_', ' ')} {v:.1f}" for k, v in s.items()
-                                            if k.startswith("mean")))
-        self.win.after(REFRESH_MS, self.refresh)
+                                 f"{s['episodes']:,} attempts      {s['timesteps']:,} steps      "
+                                 f"Best reward  {s['best_reward']:.1f}      Recent average  {ep.rewards[-100:].mean():.1f}")
 
     def close(self):
-        self.alive = False
-        self.win.destroy()
+        if self.alive:
+            self.alive = False
+            self._cancel()
+            self.win.destroy()
 
 
 def main(argv=None) -> dict:

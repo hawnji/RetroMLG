@@ -208,8 +208,9 @@ def apply(root, name: str | None = None) -> Theme:
     s.configure("Accent.TButton", background=t.accent, foreground=t.accent_fg, padding=(18, 8),
                 font=f(t.tab) if t.name == "arcade" else f(t.body_bold),
                 lightcolor=t.accent, darkcolor=t.accent, bordercolor=t.accent)
-    s.map("Accent.TButton", background=[("active", t.accent_hover)], lightcolor=[("active", t.accent_hover)],
-          darkcolor=[("active", t.accent_hover)], foreground=[("active", t.accent_fg)])
+    accent_states = [("disabled", t.field), ("active", t.accent_hover)]
+    s.map("Accent.TButton", background=accent_states, lightcolor=accent_states, darkcolor=accent_states,
+          bordercolor=accent_states, foreground=[("disabled", t.muted), ("active", t.accent_fg)])
     s.configure("Header.TButton", background=t.header if t.name != "studio" else t.button)
     s.configure("Link.TButton", background=t.panel, foreground=t.link, padding=(0, 4))
     s.map("Link.TButton", background=[("active", t.panel)])

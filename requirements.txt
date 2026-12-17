@@ -8,3 +8,4 @@ tkinterdnd2>=0.4  # drag ROM files onto the launcher (optional: it works without
 imageio-ffmpeg>=0.5
 tensorboard>=2.15
 pytest>=8
+psutil>=5.9

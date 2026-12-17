@@ -1,5 +1,7 @@
 """RND curiosity: mode resolution, configs for untuned games, novelty actually drops for seen screens."""
 import csv
+from io import BytesIO
+from zipfile import ZipFile
 
 import gymnasium as gym
 import numpy as np
@@ -63,7 +65,7 @@ def test_novelty_drops_for_seen_screens():
 
 def test_train_untuned_game_with_curiosity(tmp_path):
     run = train.main(["--config", AUTO_GAME, "--timesteps", "256", "--n-envs", "2", "--n-steps", "64",
-                      "--checkpoint-every", "128",
+                      "--checkpoint-every", "128", "--curiosity-coef", "0.25",
                       "--runs-dir", str(tmp_path)])
     assert (run / "rnd.pt").exists()
     with open(run / "logs" / "progress.csv") as f:
@@ -74,10 +76,15 @@ def test_train_untuned_game_with_curiosity(tmp_path):
     run2 = train.main(["--resume", str(run), "--curiosity", "mix", "--timesteps", "128", "--n-envs", "1",
                        "--n-steps", "64", "--runs-dir", str(tmp_path)])
     assert run2 == run
+    assert load_config(run2 / "config.json")["reward"]["curiosity_coef"] == 0.25
     assert torch.load(run / "rnd.pt", weights_only=False)["obs_rms"][2] > saved  # kept counting, not reset
     # resume from a checkpoint file also finds it
-    ckpt = next((run / "checkpoints").glob("*.zip"))
+    ckpt = run / "checkpoints" / "ppo_128_steps.zip"
+    with ZipFile(ckpt) as archive:
+        earlier = torch.load(BytesIO(archive.read("rnd.pt")), weights_only=False)["obs_rms"][2]
+    assert earlier < saved
     run3 = train.main(["--resume", str(ckpt), "--timesteps", "64", "--n-envs", "1", "--n-steps", "64",
                        "--runs-dir", str(tmp_path)])
     assert (run3 / "rnd.pt").exists()
-    assert train.rnd_state_for(run / "checkpoints" / "x.zip") == run / "rnd.pt"
+    branched = torch.load(run3 / "rnd.pt", weights_only=False)["obs_rms"][2]
+    assert earlier < branched < saved

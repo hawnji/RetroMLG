@@ -70,6 +70,13 @@ def read_var(ram: np.ndarray, spec: Mapping, info: Mapping | None = None) -> flo
 
 class RamReward:
     def __init__(self, cfg: dict):
+        from src.rewards.goals import Objective, validate_goal
+        self.objective = None
+        if cfg.get("goal"):
+            validate_goal(cfg, cfg["goal"])
+            self.objective = Objective(cfg["goal"])
+        self.audit = cfg.get("_audit", False)
+        self.totals = {}
         self.ram_cfg = cfg["ram"]
         self.rules = cfg["reward"]["rules"]
         self.step_penalty = float(cfg["reward"].get("step_penalty", 0.0))
@@ -96,6 +103,9 @@ class RamReward:
         self.prev = self.read_all(ram, info)
         self._stuck = {}
         self._best = {}
+        self.totals.clear()
+        if self.objective:
+            self.objective.reset(self.prev)
         return self.prev
 
     def _fires(self, rule: dict, cur: float, prev: float) -> bool:
@@ -119,8 +129,18 @@ class RamReward:
         """Returns (reward, done, vars). Compares against the previous call."""
         cur = self.read_all(ram, info)
         prev = self.prev if self.prev is not None else cur
+        if self.objective:
+            points = self.objective.step(cur)
+            if self.audit:
+                self.totals["Milestones + finish"] = self.totals.get("Milestones + finish", 0.) + points
+            self.prev = cur
+            return points, self.objective.finished is not None or any(
+                self._fires(r, cur[r["var"]], prev[r["var"]]) for r in self.done_rules), cur
         reward = -self.step_penalty
+        if self.audit:
+            self.totals["Time penalty"] = self.totals.get("Time penalty", 0.) + reward
         for r in self.rules:
+            before = reward
             c, p = cur[r["var"]], prev[r["var"]]
             if r["op"] == "delta":
                 d = (c - p) * float(r.get("scale", 1.0))
@@ -138,6 +158,9 @@ class RamReward:
                 reward += d
             elif self._fires(r, c, p):
                 reward += float(r.get("reward", 1.0))
+            if self.audit:
+                key = r["var"] + " " + r["op"]
+                self.totals[key] = self.totals.get(key, 0.) + (reward - before)
         done = any(self._fires(r, cur[r["var"]], prev[r["var"]]) for r in self.done_rules)
         self.prev = cur
         return reward, done, cur

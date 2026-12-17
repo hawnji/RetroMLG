@@ -4,13 +4,99 @@ Reinforcement-learning agents for retro consoles (NES, Game Boy, SNES, Genesis) 
 [Stable-Retro](https://github.com/Farama-Foundation/stable-retro) + Stable-Baselines3 PPO, plus a manual play mode.
 Agent and human play through the same env layer, and rewards come from per-game JSON configs.
 
+## Quick start
+
+1. Pick Airstriker in **My games** or use **Add game** to import a ROM or ZIP.
+2. Choose **Play game** to play yourself. Enter starts, arrows move, Z and X are action buttons.
+3. Choose **Train new AI** or **Continue AI** and confirm a starting point. Pick a saved
+   position, or choose **Play to a new starting point**. Press **F5** at the exact spot
+   where the AI should take over. You can also select an existing save and play forward.
+   Esc cancels capture. The launcher waits for your confirmation before training.
+   The default session runs for 10 minutes.
+   Space pauses gameplay and learning. The timer keeps counting. Esc closes the live view.
+4. **Save and stop** finishes training early. Select a saved session to continue it, watch the AI,
+   or open its progress graphs. **Start a new AI** keeps the previous one.
+   Use **Manage saves** to rename or pin a run, open its folder, watch a checkpoint,
+   train a separate branch from an older save or make a verified ZIP backup.
+   Restore your own backups by extracting them under `runs/` into a fresh folder structure
+   so each run is at `runs/<game>/<timestamp>/`. Keep the original ROM available separately.
+   Names and pins are local launcher preferences.
+5. **AI goals** offers scoring, exploration and guided targets. **Detect values** helps find score and lives.
+   Use **Advanced** for the original tabs, custom settings, manual save states, graphs and logs.
+
+### Choosing a training mode
+
+- **Standard** is the default. Play waits while PPO learns from each batch.
+- **Smooth** buffers the view during learning. The game still waits and the picture can lag.
+- **Continuous** is experimental. A CPU player collects the next batch while a background thread learns. It picks up the new policy between batches. It can still wait for a slow update. One batch of policy lag can affect learning.
+
+Auto device uses NVIDIA CUDA when supported by the installation and driver, otherwise CPU.
+See the [RTX 4090 comparison and reproduction steps](docs/benchmark-0.3.0.md).
+The CLI accepts `--training-mode standard|smooth|continuous` and `--device auto|cpu|cuda`.
+
+### Teaching a goal
+
+Choose a gain in points or items, a position or other threshold, a reduction, or a survival time.
+Position and item goals need a corresponding tracked value. **Teach by playing** saves the start
+with F6 and compares tracked values at F7. Choose a change, check the suggested target, then
+use **Test for 30 seconds** to try it yourself. The test shows explicit scoring, excluding
+exploration bonuses. **Apply goal** sets up the selected AI. Confirm the starting save before training.
+
+Guided goals replace ordinary scoring and exploration. The first crossing of 25%, 50% and 75%
+earns two points each per attempt. Finishing earns ten and restarts the attempt.
+**Progress** reports completion rate, best progress and fastest finish from `goals.jsonl`.
+
+### Performance
+
+Click **Performance** or any meter to see the last 1, 5 or 15 minutes of CPU, RAM,
+GPU, VRAM and training speed, with averages, peaks and hover readings. History lasts
+for this launcher session. **Live progress** opens reward and attempt-length charts.
+
+The system strip shows CPU, RAM, GPU and dedicated video memory usage across the computer.
+NVIDIA readings use the first GPU reported by nvidia-smi. Other Windows drivers may expose only
+the busiest engine and combined dedicated memory in use. Unavailable readings show N/A.
+The meters turn orange at 90% usage. GPU usage includes other applications and the Windows
+CPU build trains on the processor.
+
+Light uses one AI player and disables automatic recording. Balanced uses up to four players.
+Maximum uses up to 16. These presets estimate how many players fit using CPU count and available RAM.
+They do not enforce hard resource limits. **Overnight** runs for eight hours. A time limit includes
+pauses and saves at the next opportunity, so a learning update can delay the final save.
+
 ## Setup
+
+### Linux and macOS
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Python 3.11+
 pip install -r requirements.txt
 pytest -q          # runs fully without any ROM (uses Airstriker, a free ROM bundled with Stable-Retro)
 ```
+
+### Windows development from source
+
+Use 64-bit Python 3.11 with Tk and a fresh virtual environment. Stable-Retro needs a
+Windows build. The helper below takes its Python package, native cores and metadata
+from a trusted `RetroMLG-windows.zip` release built with Stable-Retro 1.0.2.
+It leaves the original ZIP, installed app and game saves alone.
+
+Run these commands in PowerShell from the repository root.
+
+```powershell
+py -3.11 -m venv .venv\win
+$python = ".\.venv\win\Scripts\python.exe"
+& $python packaging\install_bundled_retro.py "$HOME\Downloads\RetroMLG-windows.zip"
+& $python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+& $python -m pip install -r requirements.txt
+& $python -m pip check
+& $python -m pytest -q
+& $python -m src.app
+```
+
+If you have the CPython 3.11 x64 wheel from `packaging/build_stable_retro_wheel.sh`,
+replace the helper command with `& $python -m pip install <path-to-wheel>`.
+For subsequent starts, use `.\.venv\win\Scripts\python.exe -m src.app`.
+Imported ROMs can live in the environment, so keep your originals before replacing it.
 
 ## Windows app (no Python needed)
 
@@ -26,15 +112,14 @@ opens the same launcher. Everything works from buttons; hover over any setting f
   the RAM inspector), reward rules in plain words ("When lives goes down: -25 points"), end-of-try conditions,
   curiosity. Saves `configs/<console>/<Game>.json` (keeps a `.bak` of the original).
   *Find rewards for me...* spots the score, progress and lives itself (see "Reward finder" below).
-- **Train / Watch agent / Play yourself** tabs expose every command-line option, with built-in presets
+- **Advanced** opens the **Train / Watch agent / Play yourself** tabs that expose every command-line option, with built-in presets
   (*Quick test*, *Normal run*, *Watch it learn*, *Overnight training*; *Watch best*, *Fast replay*...) and
   *Save as preset...* for your own. Rarely-needed options sit under *More options*. *Show command* shows the
   exact command a button runs.
 - Settings are remembered per game in `launcher_settings.json` (gitignored).
 - **Look** (bottom right): *Arcade night* (default), *Console shell* or *Studio*. Switches right away and is
   remembered. Fonts ship in `src/ui/fonts` (SIL Open Font License); colours live in `src/ui/theme.py`.
-- **First start**: a welcome screen explains the buttons and offers the wizard or the free Airstriker demo
-  (Help → About → *Show the welcome screen again* brings it back).
+- **First start** opens the game library. Help → About offers an optional welcome tour.
 - **Help (F1)**: getting started, every hotkey (training/watch windows, Play yourself, RAM inspector) and the
   version. The version also shows in the title bar and bottom-right corner.
 - **Errors** pop up in plain words with a fix tip and, where it helps, a fix button (*Add ROMs...* for a
@@ -49,7 +134,7 @@ Releases: bump `VERSION` in `src/version.py`, then push a matching tag (`v0.2.0`
 
 Stable-Retro has no Windows wheels, so CI cross-compiles one with MinGW
 (`packaging/build_stable_retro_wheel.sh`), then `packaging/build_windows.ps1` runs PyInstaller with CPU-only
-PyTorch. Push a `v*` tag to attach the zip to a release.
+PyTorch by default. Pass `-Cuda` for the larger NVIDIA-enabled build. Push a `v*` tag to attach the zip to a release.
 
 ## ROMs
 
@@ -83,7 +168,7 @@ python -m src.agents.train --config genesis/Airstriker-Genesis --n-envs 4 --time
 - `--view grid|spotlight|solo`: `spotlight` shows the best running instance (highest score this episode) large with the rest small beside it; `solo` shows only that one.
 - `--reset-mode continuous|sync`: `continuous` (default) restarts each instance as soon as it fails. `sync` lets every instance play until it fails (finished ones wait, greyed out), then restarts them all together. Waiting instances' idle steps are dropped from the PPO update (logged as `rollout/trained_fraction`), so sync mode doesn't pollute training, but it does spend some steps idle.
 - `--record mp4|gif|both|off` (default `mp4`): each time an episode beats the best return so far, it is saved as a video in `runs/<game>/<time>/videos/best_<step>_R<return>.mp4`, at real-time speed and 2x size. Only the newest 5 are kept (`--record-keep N`, 0 keeps all). Encoding runs in the background with the ffmpeg that ships in `imageio-ffmpeg`, so nothing else needs installing. GIFs are capped at 15 fps and get large for long episodes.
-- Training always runs as fast as the CPU allows; `--watch-fps` only caps redraws. `--frame-skip N` makes each agent action cover more frames.
+- Training runs as fast as the selected hardware allows; `--watch-fps` only caps redraws. `--frame-skip N` makes each agent action cover more frames.
 - Ctrl+C saves and exits.
 
 ### Resume
@@ -97,7 +182,14 @@ python -m src.agents.train --resume path/to/any_model.zip --config nes/SuperMari
 Resuming a run's latest model keeps going in the same run dir: step count, checkpoints and graphs continue
 (a resumed session logs to `monitor/resume-<time>/` and `logs/progress-resume-<time>.csv`). Resuming an older
 checkpoint branches into a new run dir (its `args.json` records `resumed_from`), so the original run stays intact.
-`--n-envs`, `--view`, `--reset-mode` and `--watch` can differ from the original session.
+Passing an explicit `--config` with `--resume` also creates a branch. You can change
+`--n-envs`, `--n-steps`, `--view`, `--reset-mode` and `--watch` when resuming.
+
+Each new model ZIP contains its own config. Watch and Resume use the selected model's
+settings, including start states and frame skip. Keep the run's `states/` folder with
+the model. Saving stages and verifies the ZIP before replacing the previous file.
+A training error leaves the last final model in place. The picker skips incomplete
+ZIPs and files that fail checksum verification.
 
 ### Curiosity (games without a reward config)
 
@@ -112,7 +204,7 @@ python -m src.agents.train --config nes/SuperMarioBros-Nes --curiosity mix      
 
 - `--curiosity auto|off|mix|only`: `auto` (default) is `only` for games without reward rules and `off` otherwise. Or set `"reward": {"curiosity": "mix"}` in a config.
 - `--curiosity-coef` scales the novelty bonus (default 1). The bonus is normalised, so 0.1 to 1 works for most games in `mix`.
-- `monitor/` and `rollout/ep_rew_mean` still log the game's own config reward, so you can see whether exploring helps. The novelty side is logged as `rnd/int`, `rnd/int_raw` and `rnd/loss`; its state is saved as `rnd.pt` and reloaded by `--resume`.
+- `monitor/` and `rollout/ep_rew_mean` still log the game's own config reward, so you can see whether exploring helps. The novelty side is logged as `rnd/int`, `rnd/int_raw` and `rnd/loss`; each new checkpoint and final ZIP includes its own `rnd.pt` when curiosity is enabled. The final state is also copied to the run folder. Legacy final models can use that copy. Older checkpoints without a matching snapshot start curiosity fresh.
 - The launcher lists imported games without a config as `retro:...` and has a Curiosity option on the Train tab.
 
 ### Reward finder (score, progress and lives found for you)
