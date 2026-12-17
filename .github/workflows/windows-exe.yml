@@ -1,9 +1,6 @@
 name: windows-exe
 # Builds RetroMLG-windows.zip (RetroMLG.exe + configs/roms/runs folders).
-# Not run on every push/PR (slow). Run it on demand: Actions tab > windows-exe > "Run workflow"
-# (zip appears under the run's Artifacts for 1 day only), or publish a release with a v* tag to
-# attach the zip to that Release (no Actions artifact is kept then).
-# Artifacts count against the GitHub storage allowance (~300 MB per zip), so they are kept short.
+# Tagged builds publish only to GitHub Releases. Untagged manual builds only run checks.
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +20,7 @@ jobs:
     # stable-retro ships no Windows wheels; cross-compile one with MinGW (cached per version).
     runs-on: ubuntu-24.04
     outputs:
-      wheel-key: ${{ steps.cache.outputs.cache-primary-key || steps.key.outputs.value }}
+      wheel-key: ${{ steps.key.outputs.value }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -137,12 +134,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "resume exited $LASTEXITCODE" }
           & $exe graphs --run $run.FullName --text | Out-Host
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "graphs exited $LASTEXITCODE" }
-      - if: "!(startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v'))"  # tag runs attach it to the Release instead
-        uses: actions/upload-artifact@v4
-        with:
-          name: RetroMLG-windows
-          path: dist/RetroMLG-windows.zip
-          retention-days: 1
       - if: (startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v'))
         name: Upload clean pre-test archive to draft
         env:

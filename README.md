@@ -100,8 +100,9 @@ Imported ROMs can live in the environment, so keep your originals before replaci
 
 ## Windows app (no Python needed)
 
-Download `RetroMLG-windows.zip` from the latest GitHub Release (or, within a day of a manual
-**windows-exe** run, from that run's Artifacts; they are deleted after 1 day to save GitHub storage), unzip it anywhere, and double-click `RetroMLG.exe`. From source, `python -m src.app`
+Download `RetroMLG-windows.zip` from the [latest GitHub Release](https://github.com/hawnji/RetroMLG/releases/latest)
+and unzip it to a writable folder. For NVIDIA CUDA, download all the `RetroMLG-CUDA.7z.00*`
+parts together and extract the first part with 7-Zip. Double-click `RetroMLG.exe`. From source, `python -m src.app`
 opens the same launcher. Everything works from buttons; hover over any setting for help.
 
 - **New game wizard...**: add a ROM, make a starting save state, set up rewards (or skip and use curiosity),
