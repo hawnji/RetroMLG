@@ -10,6 +10,7 @@ needs nothing beyond tkinter, and works in the exe. Source installs also log to 
 from __future__ import annotations
 
 import argparse
+import json
 import math
 from pathlib import Path
 
@@ -167,6 +168,19 @@ def _mix(a: str, b: str, k: float) -> str:
     return "#" + "".join(f"{round(y + (x - y) * k):02x}" for x, y in zip(ca, cb))
 
 
+def read_records(file):
+    """A concurrent writer can leave the last record incomplete until the next refresh."""
+    rows = []
+    if file.exists():
+        with file.open(encoding="utf8") as stream:
+            for line in stream:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+    return rows
+
+
 class GraphWindow:
     """Toplevel (or root) window with the run's charts; re-reads the run every REFRESH_MS while open."""
 
@@ -187,6 +201,14 @@ class GraphWindow:
         self.stats = ttk.Label(self.win, text="", background=SURFACE, foreground=TEXT, padding=(10, 8))
         self.stats.pack(fill="x")
         self.goal_stats = ttk.Label(self.win, background=SURFACE, foreground=BLUE, padding=(10, 4))
+        self.metrics = ttk.Frame(self.win)
+        self.choice = ttk.Combobox(self.metrics, values=["Distance and idle time", "Deaths and completions",
+                                                         "Reward and duration"], state="readonly", width=27)
+        self.choice.current(0)
+        self.choice.pack(side="left", padx=10, pady=3)
+        self.choice.bind("<<ComboboxSelected>>", lambda e: self.change_chart())
+        self.check = ttk.Label(self.metrics)
+        self.check.pack(side="left", padx=6)
         self.reward = Chart(self.win, "Reward per attempt")
         self.reward.canvas.pack(fill="both", expand=True, padx=8)
         self.length = Chart(self.win, "Steps per attempt", height=160)
@@ -200,9 +222,41 @@ class GraphWindow:
 
     def _signature(self):
         files = list((self.run / "monitor").rglob("*.monitor.csv"))
-        if (self.run / "goals.jsonl").exists():
-            files.append(self.run / "goals.jsonl")
+        files.extend(self.run.glob("*.jsonl"))
         return tuple(sorted((str(p), p.stat().st_size) for p in files))
+
+    def change_chart(self):
+        self._sig = None
+        self.refresh()
+
+    def platform_charts(self):
+        rows = [r for r in read_records(self.run / "platform.jsonl") if not r["start"]]
+        if not rows:
+            return
+        if not self.metrics.winfo_manager():
+            self.metrics.pack(fill="x", after=self.stats)
+        tests = read_records(self.run / "evaluation.jsonl")
+        if tests:
+            self.check.configure(text=f"Latest check   {tests[-1]['distance']:.0f} px   /   {tests[-1]['event']}")
+        recent = rows[-100:]
+        n = len(recent)
+        self.stats.configure(text=f"Primary start   /   {len(rows):,} attempts    Last {n}    "
+                             f"{sum(r['reason']=='death' for r in recent)} deaths    "
+                             f"{sum(r['reason']=='stall' for r in recent)} stalls    "
+                             f"{sum(r['success'] for r in recent)/n:.0%} finished")
+        x = [r["step"] for r in rows]
+        mode = self.choice.current()
+        if mode == 0:
+            charts = [("New ground (pixels)", [r["distance"] for r in rows]),
+                      ("Time without progress (seconds)", [r["idle"] for r in rows])]
+        elif mode == 1:
+            charts = [("Death rate (%)", [100*(r["reason"] == "death") for r in rows]),
+                      ("Completion rate (%)", [100*r["success"] for r in rows])]
+        else:
+            return
+        for chart, (title, values) in zip((self.reward, self.length), charts):
+            chart.title = title
+            chart.set_data(x, values, smooth_window(len(rows)))
 
     def _destroyed(self, event):
         if event.widget == self.win:
@@ -233,6 +287,7 @@ class GraphWindow:
                     self.goal_stats.pack(fill="x", after=self.stats)
             ep = load_episodes(self.run)
             win = smooth_window(len(ep))
+            self.reward.title, self.length.title = "Reward per attempt", "Steps per attempt"
             self.reward.set_data(ep.steps, ep.rewards, win, ep.sessions)
             self.length.set_data(ep.steps, ep.lengths, win, ep.sessions)
             s = summary(ep)
@@ -240,6 +295,9 @@ class GraphWindow:
                                  if not s["episodes"] else
                                  f"{s['episodes']:,} attempts      {s['timesteps']:,} steps      "
                                  f"Best reward  {s['best_reward']:.1f}      Recent average  {ep.rewards[-100:].mean():.1f}")
+
+            if (self.run / "platform.jsonl").exists():
+                self.platform_charts()
 
     def close(self):
         if self.alive:

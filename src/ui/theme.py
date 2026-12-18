@@ -103,7 +103,8 @@ font = None  # set by apply(): font(spec) -> a Tk font tuple using an installed 
 
 # Colours code used before themes existed, kept for windows opened without apply() (tests, tools).
 _FALLBACK = {"ok": "#2e7d32", "err": "#b00020", "warn": "#c77700", "muted": "#555555", "note_bg": "#eef5ea",
-             "fg": "#000000", "panel": "#ececec", "link": "#3a6ea5", "field": "#ffffff", "border": "#a0a0a0"}
+             "fg": "#000000", "panel": "#ececec", "link": "#3a6ea5", "field": "#ffffff", "border": "#a0a0a0",
+             "accent": "#2461a2", "accent_fg": "#ffffff"}
 
 
 def color(name: str) -> str:

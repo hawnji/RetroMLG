@@ -14,7 +14,7 @@ from src.tools import config_edit as ce
 
 # CLI flags the launcher deliberately doesn't show (test/dev aids, or handled by other controls)
 NOT_IN_FORM = {
-    "train": {"--config", "--state", "--resume", "--checkpoint", "--stop-file", "--runs-dir", "--goal"},
+    "train": {"--config", "--state", "--resume", "--checkpoint", "--stop-file", "--runs-dir", "--goal", "--platformer"},
     "watch": {"--run", "--checkpoint", "--state", "--config", "--model", "--list", "--max-steps"},
     "play": {"--config", "--state", "--frames", "--record-trace", "--pick-start", "--teach-goal", "--test-goal"},
 }

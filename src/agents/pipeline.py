@@ -56,6 +56,10 @@ def learn(model, steps, callbacks, reset, mode, watch=None):
         if watch:
             watch.learning = None
 
+    for cb in getattr(callback, "callbacks", ()):
+        if hasattr(cb, "wait_for_update"):
+            cb.wait_for_update = finish
+
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="PPO") as pool:
         try:
             while actor.num_timesteps < target:

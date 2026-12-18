@@ -34,6 +34,6 @@ def make_vec_env(cfg: dict, n_envs: int = 1, seed: int = 0, monitor_dir: str | N
     fns = [partial(_make, cfg, seed + i, f"{monitor_dir}/{i}" if monitor_dir else None, sync, record,
                    **env_kwargs)
            for i in range(n_envs)]
-    # One emulator per process: use subprocesses unless there is a single env.
-    venv = SubprocVecEnv(fns) if n_envs > 1 else DummyVecEnv(fns)
+    # Platformer reserves the main process emulator for evaluation even with one training player.
+    venv = SubprocVecEnv(fns) if n_envs > 1 or cfg.get("platformer") else DummyVecEnv(fns)
     return SyncResetVecEnv(venv) if sync else venv

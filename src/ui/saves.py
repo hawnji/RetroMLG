@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from src.runs import list_models, model_config
+from src.runs import SavedModel, list_models, model_config, model_steps
 from src.ui import theme
 
 
@@ -98,13 +98,17 @@ class SaveManager:
         self.combo.current(self.runs.index(self.run))
         self.pin.configure(text="Unpin" if self.run.as_posix() in self.app.store.get("pins", []) else "Pin to top")
         self.models = list_models(self.run)
+        best = self.run / "best_model.zip"
+        steps = model_steps(best)
+        if steps is not None:
+            self.models.append(SavedModel(best, steps, False))
         self.tree.delete(*self.tree.get_children())
         for i, model in enumerate(self.models):
             cfg = model_config(model.path, self.run)
             state = cfg.get("state")
             start = f"{len(state)} positions" if isinstance(state, list) else Path(state).stem if state else "Default"
             date = datetime.fromtimestamp(model.path.stat().st_mtime).strftime("%b %d, %Y  %H:%M")
-            kind = "Final" if model.final else "Checkpoint"
+            kind = "Best tested" if model.path.name == "best_model.zip" else "Final" if model.final else "Checkpoint"
             self.tree.insert("", "end", iid=str(i), values=(kind + (" • latest" if not i else ""),
                                                            f"{model.steps:,}", start, date))
         if self.models:
