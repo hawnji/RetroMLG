@@ -5,12 +5,11 @@
 
 Open **RetroMLG.exe** inside the extracted folder. Keep your previous installation until you have backed up your runs, ROMs, custom games and states.
 
-## What's new in 0.3.0
+## What's new in 0.4.0
 
-- A simpler game library, setup wizard and save manager with backups and checkpoint branching.
-- Choose a saved starting point or play to a position and press F5 before training.
-- Standard training remains the default. Smooth buffers playback. Continuous (beta) learns in the background while the next batch plays.
-- Guided goals, milestone rewards, a 30-second scoring test and progress reports. In Teach by playing, press F6 to mark the start and F7 to finish.
-- Live CPU, RAM, GPU and VRAM graphs, training speed and improved graph window handling.
+- **AI goals → Smart Scan** compares movement against idle play. Choose a starting save, then try Quick Scan, Deep Scan or Teach by playing. Review the suggested values before applying them.
+- **Track only** records position without changing rewards. Choose a direction to reward new ground. Use calibration to map world coordinates, camera movement and offsets.
+- **Ghost View** compares the ten highest-ranked attempts from each starting point and goal in a training run. Press G during training to show live position markers. Press M in replay to show failed attempts and lost lives.
+- **Playback controls** include slow motion, seeking, trails and individual ghost toggles. Airstriker comes with horizontal tracking configured.
 
-Continuous on an RTX 4090 averaged 660 steps/s in short Airstriker tests, 19% faster than Standard on the same GPU. The policy can lag one batch. Longer runs are needed to compare learning quality. [Benchmark and methodology](https://github.com/hawnji/RetroMLG/blob/v0.3.0/docs/benchmark-0.3.0.md)
+Earlier saves can resume training. Ghosts require newly recorded attempts and tracked positions. Some games need manual calibration. Scan results are estimates. Test a proposed reward before long training runs.

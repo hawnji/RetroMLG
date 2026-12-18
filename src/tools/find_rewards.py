@@ -31,6 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--apply", choices=["none", "auto"], default="none",
                    help="auto: add the confident suggestions to the game's config")
+    p.add_argument("--scan", choices=["classic", "quick", "deep"], default="classic")
+    p.add_argument("--direction", choices=["AUTO", "RIGHT", "LEFT", "UP", "DOWN"], default="AUTO")
     p.add_argument("--out", default=None, help="write suggestions here (JSON)")
     return p
 
@@ -100,11 +102,21 @@ def main(argv=None):
     trace = Trace.load(a.trace) if a.trace else None
     if trace is not None:
         print(f"using your recording: {len(trace) / 60:.0f} seconds of play")
+    manual = trace is not None
+    if a.scan != "classic":
+        from src.rewards.scan import health_candidates
+        cfg.pop("goal", None)
+        if trace is None:
+            trace = explore(cfg, a.frames, a.seed)
     sug = find(cfg, trace, a.frames, a.seed)
+    if a.scan != "classic":
+        from src.rewards.scan import scan
+        print("checking individual directions and movement ...", flush=True)
+        sug = scan(cfg, sug, a.direction, a.scan == "deep", a.seed) + health_candidates(trace)
     swap = bool(cfg["ram"].get("byteswap16"))
     out = Path(a.out) if a.out else Path(tempfile.gettempdir()) / "retromlg-found-rewards.json"
     save_suggestions(out, sug, swap, len(trace) if trace is not None else a.frames,
-                     "your play" if trace is not None else "random play")
+                     "your play" if manual else "random play")
     for s in sug:
         print(f"  {s.kind:8s} {s.level:6s} {s.where:24s} {s.why}")
     if not sug:

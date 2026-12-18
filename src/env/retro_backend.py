@@ -54,6 +54,7 @@ class RetroBackend(Backend):
     def reset(self, rng: np.random.Generator | None = None) -> None:
         if self.start_states:
             i = (rng or np.random.default_rng()).integers(len(self.start_states))
+            self.start_index = int(i)
             self.env.initial_state = self.start_states[i]
         self._frame, self._info = self.env.reset()
         self._done = False

@@ -28,6 +28,7 @@ COMMANDS = {
     "manual": "src.manual.manual_play",
     "import": "src.tools.import_roms",
     "graphs": "src.tools.graphs",
+    "ghosts": "src.tools.ghost_view",
     "find-rewards": "src.tools.find_rewards",  # the reward finder window runs this
     "video-test": "src.tools.video",  # writes a test MP4 + GIF: checks the bundled encoder works
     "ui-test": "src.ui.selftest",  # opens every launcher window once and closes them (CI smoke test)

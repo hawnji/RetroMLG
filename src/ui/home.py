@@ -172,6 +172,9 @@ class Home:
         self.watch.pack(side="left", padx=8)
         self.graph = ttk.Button(actions, text="Progress", command=lambda: app.open_graphs(self.selected_run()))
         self.graph.pack(side="left")
+        self.ghosts = ttk.Button(actions, text="Ghost View", command=self.show_ghosts)
+        self.ghosts.pack(side="left", padx=7)
+        tip(self.ghosts, "Compare up to ten attempts from one starting point. Press G during training for live ghosts.")
         self.goals_button = ttk.Button(actions, text="AI goals", command=self.goals)
         self.goals_button.pack(side="right")
         ttk.Separator(right).pack(fill="x")
@@ -327,7 +330,7 @@ class Home:
         self.play.configure(state="normal" if available else "disabled")
         self.train.configure(text="Continue AI…" if run else "Train new AI…",
                              state="normal" if available and not self.busy else "disabled")
-        for button in (self.watch, self.graph):
+        for button in (self.watch, self.graph, self.ghosts):
             button.configure(state="normal" if run else "disabled")
 
     def manual(self):
@@ -335,6 +338,32 @@ class Home:
 
     def replay(self):
         self.app.start("Watch " + self.title, *options.watch_args({}, str(self.selected_run())))
+
+    def show_ghosts(self):
+        import json
+        from pathlib import Path
+        from tkinter import messagebox
+        run = self.selected_run()
+        files = sorted((run / "ghosts").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not files:
+            messagebox.showinfo("Ghost View", "Train until at least one attempt and batch finish. "
+                                "Older videos have no input history. Use Smart Scan first to track movement.",
+                                parent=self.app.root)
+            return
+        def launch(file):
+            self.app.start("Ghost View", "ghosts", "--file", str(file))
+        if len(files) == 1:
+            return launch(files[0])
+        from src.rewards.goals import describe
+        win = tk.Toplevel(self.app.root)
+        win.title("Ghost View")
+        ttk.Label(win, text="Choose a starting point and goal").pack(padx=16, pady=12)
+        for file in files:
+            data = json.loads(file.read_text(encoding="utf8"))
+            cfg = data["cfg"]
+            goal = describe(cfg["goal"]) if cfg.get("goal") else "Game scoring"
+            label = f"{Path(cfg.get('state') or 'Default').stem}   /   {goal}   /   {data['count']} attempts"
+            ttk.Button(win, text=label, command=lambda f=file: (win.destroy(), launch(f))).pack(fill="x", padx=14, pady=4)
 
     def goals(self):
         from src.ui.goals import GoalStudio

@@ -11,7 +11,7 @@ def test_gym_api(free_cfg):
     check_env(env, warn=False)
     obs, info = env.reset()
     assert obs.shape == (4, 84, 84) and obs.dtype == np.uint8
-    assert set(info["vars"]) == {"score", "lives", "gameover"}
+    assert set(info["vars"]) == {"score", "lives", "gameover", "player_x"}
     env.close()
 
 

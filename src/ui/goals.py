@@ -56,7 +56,7 @@ class GoalStudio:
         self.kind.current(self.kinds.index(current.get("kind", self.kinds[0])))
         self.var = ttk.Combobox(row, state="readonly", values=self.values, width=14)
         self.var.pack(side="left", padx=6)
-        self.var.set(current.get("var", next(iter(self.values), "")))
+        self.var.set(current.get("var", "score" if "score" in self.values else next(iter(self.values), "")))
         self.target = tk.StringVar(value=str(current.get("target", 10)))
         target = ttk.Entry(row, width=9, textvariable=self.target)
         target.pack(side="left")
@@ -73,7 +73,7 @@ class GoalStudio:
         self.teach = ttk.Button(row, text="Teach by playing", command=self.demo,
                                 state="normal" if self.values else "disabled")
         self.teach.pack(side="left")
-        ttk.Button(row, text="Detect values", command=lambda: self.edit(self.app.open_reward_finder)).pack(
+        ttk.Button(row, text="Smart Scan", command=lambda: self.edit(self.app.open_reward_finder)).pack(
             side="left", padx=7)
         ttk.Button(row, text="Edit rules", command=lambda: self.edit(self.app.open_reward_editor)).pack(side="left")
         self.status = ttk.Label(body, wraplength=500, style="Muted.TLabel",

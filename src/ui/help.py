@@ -14,6 +14,7 @@ HOTKEYS: list[tuple[str, list[tuple[str, str]]]] = [
     ]),
     ("Training and Watch windows", [
         ("SPACE", "Pause / continue"),
+        ("G", "Live ghosts for the focused player (training only)"),
         ("H", "Hide the screens so training runs at full speed (press again to show them)"),
         ("V", "Switch view: grid (all the same size), spotlight (best one big), solo (only the best)"),
         ("I", "Show / hide the controller: the buttons the AI is pressing on the big screen"),
@@ -80,7 +81,9 @@ RetroMLG teaches an AI to play retro games, and lets you play them yourself.
 5. Open AI goals to choose scoring, exploration or a guided target.
    In Teach by playing, press F6 to mark the start and F7 at the finish.
    Choose the value that changed, check the target, then test it before applying.
-   Detect values helps find score and lives. Edit rules adjusts rewards for new AIs.
+   Smart Scan checks directions and game memory. Deep Scan compares different input sequences.
+   Select Track only to use a coordinate for ghosts without paying for movement.
+   In Ghost View, Tab changes focus, T toggles trails and M shows failed attempts.
 
 6. Advanced opens the full controls for training, checkpoints, manual play and logs.
    Simple mode takes you back to the library.

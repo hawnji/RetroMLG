@@ -62,8 +62,23 @@ PPO_DEFAULTS = dict(n_steps=512, batch_size=256, learning_rate=2.5e-4, n_epochs=
                     gamma=0.99, gae_lambda=0.95, clip_range=0.1, ent_coef=0.01, vf_coef=0.5)
 
 
+class GhostCallback(BaseCallback):
+    def __init__(self, history):
+        super().__init__()
+        self.history = history
+
+    def _on_step(self):
+        self.history.step(*(self.locals[k] for k in ("actions", "infos", "rewards", "dones")))
+        return True
+
+    def _on_rollout_end(self):
+        self.history.flush()
+
+
 class WatchCallback(BaseCallback):
     """Tiled live view of every training env, redrawn at most `fps` times a second."""
+    history = None
+    ghosts = False
 
     def __init__(self, n_envs: int, fps: float, title: str, view: str = "grid", fullscreen: bool = False,
                  controller: bool = False, console: str = ""):
@@ -190,7 +205,12 @@ class WatchCallback(BaseCallback):
         self.focus = pick_best(self.ep_ret, ~self.held, self.focus)
         if self.viewer is None or self.viewer.closed:
             return True
-        self.viewer.poll()
+        for event in self.viewer.poll() or ():
+            import pygame
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_g:
+                self.ghosts = not self.ghosts
+                if self.ghosts and self.n_envs > 1:
+                    self.viewer.set_view("solo")
         while self.viewer.paused and not self.viewer.closed:
             if self.control and self.control.finished():
                 return False
@@ -213,6 +233,17 @@ class WatchCallback(BaseCallback):
             version = self.model._n_updates // max(1, self.model.n_epochs)
             fill = self.model.rollout_buffer.pos / self.model.n_steps
             status = f"v{version}  batch {fill:.0%}  {self.num_timesteps:,} steps  {sps:,.0f}/s{waiting}{hardware}"
+            if self.ghosts and frames and self.history:
+                from src.tools.ghost_view import overlay
+                trail = self.history.paths[self.focus]
+                board = self.history.current[self.focus]
+                if trail and board and board.top:
+                    frames[self.focus] = overlay(frames[self.focus], board.top, len(trail)-1,
+                                                 trail[-1][2:], live=True)
+                    status = f"Ghosts {len(board.top)}   " + status
+                else:
+                    status = ("Use Smart Scan to track coordinates" if not self.history.tracked
+                              else "Waiting for a completed attempt") + "   " + status
             if self.mode == "standard" or self.viewer.hidden:
                 self.queue.clear()
                 self._display(frames, labels, self.focus, list(self.held), self.pads, status)
@@ -585,7 +616,10 @@ def _train(a, cfg, model_path, run_dir, monitor_dir, resume_stamp, cleanup: Exit
     cleanup.callback(logger.close)
     model.set_logger(logger)
 
-    callbacks = [SnapshotCallback(max(1, a.checkpoint_every // a.n_envs), run_dir / "checkpoints", cfg, rnd)]
+    from src.env.ghosts import History
+    history = History(run_dir / "ghosts", cfg, a.n_envs)
+    cleanup.callback(history.flush)
+    callbacks = [GhostCallback(history), SnapshotCallback(max(1, a.checkpoint_every // a.n_envs), run_dir / "checkpoints", cfg, rnd)]
     if cfg.get("goal"):
         log = cleanup.enter_context((run_dir / "goals.jsonl").open("a", encoding="utf8"))
         callbacks.append(GoalLog(log, cfg["goal"]))
@@ -600,6 +634,7 @@ def _train(a, cfg, model_path, run_dir, monitor_dir, resume_stamp, cleanup: Exit
     if a.watch:
         watch = WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {game_slug(cfg)}", a.view, a.fullscreen,
                               a.controller, cfg["console"])
+        watch.history = history
         watch.mode = a.training_mode
         watch.control = control if a.stop_file or a.minutes else None
         callbacks.append(watch)
