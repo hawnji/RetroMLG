@@ -1,11 +1,11 @@
 """RetroMLG's version, shown in the launcher title bar, its bottom bar and Help > About.
 
-Bump VERSION before tagging a release (tag v0.4.0 -> VERSION = "0.4.0"). The windows-exe workflow
+Bump VERSION before tagging a release (tag v0.5.0 -> VERSION = "0.5.0"). The windows-exe workflow
 writes src/_build.py with the tag (or commit) it built from, so every exe can say exactly what it is.
 """
 from __future__ import annotations
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 
 def build_info() -> dict:

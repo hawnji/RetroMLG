@@ -46,6 +46,36 @@ Guided goals replace ordinary scoring and exploration. The first crossing of 25%
 earns two points each per attempt. Finishing earns ten and restarts the attempt.
 **Progress** reports completion rate, best progress and fastest finish from `goals.jsonl`.
 
+### Platformer training
+
+Click **Platformer** in the library to create a separate running and jumping AI. Select the
+primary save, optionally select other saves from difficult sections, then **Check and train**.
+Use a playable rightward level. The combination cartridge must be in the platform game.
+The original and combination versions have built-in movement and death tracking. Other
+compatible games need a calibrated rightward world X variable and a variable named
+`lives`. Controls assume A jumps and B runs. Only the built-in profile recognizes the flag.
+
+The start check compares idle, random moves, running and jumping before training. A save
+that pays for idling or has no productive movement fails validation. A difficult start
+may need more room for the control test. Only newly reached ground pays, with bonuses
+every 128 pixels. Backtracking is allowed. Repeated loops and standing still cost points.
+A death, reaching the flag or five seconds without progress resets the attempt.
+Regular **Train new AI** keeps the game's existing rules. The new controller layout
+requires fresh training. Resuming a platformer policy keeps its layout.
+
+Practice saves are sampled on 65% of resets during the first half, then 30%, then zero
+during the final fifth of a timed or step-limited session. Use a timed session for the
+full schedule. All saves share one policy. Primary-start evaluations use four fixed seeds
+every 16,384 steps and at session end. Two checks without improvement increase exploration.
+Three checks more than 20% below the best restore its policy and optimizer. Evaluation may
+pause play briefly. **Manage saves → Best tested** lets you watch or branch from that
+snapshot. **Progress** switches between distance and idle time, death and completion rates,
+and reward and duration. Completion means reaching the flag, not clearing a whole game.
+
+Source users can add `--platformer --state save-01,save-02` to a new training command.
+The first save is primary. The run contains `validation-*.json`, `platform.jsonl`,
+`evaluation.jsonl` and `best_model.zip`. [Read the benchmark](docs/platformer-0.5.0.md).
+
 ### Smart Scan and Ghost View
 
 In **AI goals → Smart Scan**, choose a playable starting save. Quick Scan checks directions

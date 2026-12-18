@@ -177,6 +177,8 @@ class Home:
         tip(self.ghosts, "Compare up to ten attempts from one starting point. Press G during training for live ghosts.")
         self.goals_button = ttk.Button(actions, text="AI goals", command=self.goals)
         self.goals_button.pack(side="right")
+        self.platform_button = ttk.Button(actions, text="Platformer", command=self.platformer)
+        tip(self.platform_button, "Start a separate AI for rightward progress. Choose your primary save and optional practice saves.")
         ttk.Separator(right).pack(fill="x")
         ttk.Label(right, text="Train your AI", font=theme.heading_font(12)).pack(anchor="w", pady=(12, 6))
         saved = ttk.Frame(right)
@@ -303,6 +305,11 @@ class Home:
         index = self.runs.index(old_run) if old_run in self.runs else 0
         if key == self.library_key and old_run is None:
             index = len(self.runs)
+        from src.rewards.platformer import supported
+        self.platform_button.pack_forget()
+        if key in self.keys and (supported(cfg["game"]) or (cfg.get("tracking", {}).get("x")
+                                and "lives" in cfg["ram"]["vars"] and cfg["console"].lower() in ("nes", "snes", "gameboy", "gba"))):
+            self.platform_button.pack(side="right", padx=4)
         self.library_key = key
         self.history.current(index)
         self.manage.configure(state="normal" if self.runs else "disabled")
@@ -326,7 +333,13 @@ class Home:
             note = describe(plan["goal"]) if plan["goal"] else dict(game="Game settings", off="Scoring rules",
                     only="Exploration", mix="Scoring and exploration")[plan["curiosity"]]
             self.description.configure(text=f"Next session   /   {note}")
-        self.goals_button.configure(state="normal" if available else "disabled")
+        self.platform_button.configure(state="disabled" if self.busy else "normal")
+        platform = False
+        if run and (run / "config.json").is_file():
+            platform = load_config(run / "config.json").get("platformer")
+        if platform:
+            self.description.configure(text="Platformer   /   Reward new ground. Retry on death or after 5 seconds stuck.")
+        self.goals_button.configure(state="normal" if available and not platform else "disabled")
         self.play.configure(state="normal" if available else "disabled")
         self.train.configure(text="Continue AI…" if run else "Train new AI…",
                              state="normal" if available and not self.busy else "disabled")
@@ -368,6 +381,13 @@ class Home:
     def goals(self):
         from src.ui.goals import GoalStudio
         return GoalStudio(self).win
+
+    def platformer(self):
+        settings = quick_settings(self.mode.get(), self.duration.get(), self.live.get())
+        settings.update(platformer=True, n_steps=256,
+                        training_mode=("standard", "smooth", "continuous")[self.training.current()],
+                        device=("auto", "cpu", "cuda")[self.device_choice.current()])
+        return self.app.launch_training(self.title, settings, None)
 
     def begin(self, checkpoint=None):
         settings = quick_settings(self.mode.get(), self.duration.get(), self.live.get())

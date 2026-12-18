@@ -71,6 +71,8 @@ def read_var(ram: np.ndarray, spec: Mapping, info: Mapping | None = None) -> flo
 class RamReward:
     def __init__(self, cfg: dict):
         from src.rewards.goals import Objective, validate_goal
+        from src.rewards.platformer import Progress
+        self.platform = Progress(cfg["platformer"]) if cfg.get("platformer") else None
         self.objective = None
         if cfg.get("goal"):
             validate_goal(cfg, cfg["goal"])
@@ -104,6 +106,8 @@ class RamReward:
         self._stuck = {}
         self._best = {}
         self.totals.clear()
+        if self.platform:
+            self.platform.reset(self.prev)
         if self.objective:
             self.objective.reset(self.prev)
         return self.prev
@@ -129,6 +133,13 @@ class RamReward:
         """Returns (reward, done, vars). Compares against the previous call."""
         cur = self.read_all(ram, info)
         prev = self.prev if self.prev is not None else cur
+        if self.platform:
+            points, done = self.platform.step(cur)
+            if self.audit:
+                for name, amount in self.platform.parts.items():
+                    self.totals[name] = self.totals.get(name, 0.) + amount
+            self.prev = cur
+            return points, done, cur
         if self.objective:
             points = self.objective.step(cur)
             if self.audit:

@@ -1,15 +1,18 @@
 ## Choose your Windows download
 
 - **CPU** — Download `RetroMLG-windows.zip` and extract it to a writable folder.
-- **NVIDIA CUDA** is optional. If this release includes `RetroMLG-CUDA.7z.00*` files, download every part into the same folder and extract **.001** with 7-Zip.
 
 Open **RetroMLG.exe** inside the extracted folder. Keep your previous installation until you have backed up your runs, ROMs, custom games and states.
 
-## What's new in 0.4.0
+## What's new in 0.5.0
 
-- **AI goals → Smart Scan** compares movement against idle play. Choose a starting save, then try Quick Scan, Deep Scan or Teach by playing. Review the suggested values before applying them.
-- **Track only** records position without changing rewards. Choose a direction to reward new ground. Use calibration to map world coordinates, camera movement and offsets.
-- **Ghost View** compares the ten highest-ranked attempts from each starting point and goal in a training run. Press G during training to show live position markers. Press M in replay to show failed attempts and lost lives.
-- **Playback controls** include slow motion, seeking, trails and individual ghost toggles. Airstriker comes with horizontal tracking configured.
+**Platformer** trains a separate AI to run and jump. Choose a primary starting save and optionally add difficult sections for practice. Existing AI saves keep their original controls.
 
-Earlier saves can resume training. Ghosts require newly recorded attempts and tracked positions. Some games need manual calibration. Scan results are estimates. Test a proposed reward before long training runs.
+- Check rewards against idle, random, running and jumping trials before training.
+- Reward new ground and checkpoints, detect repeated loops, and retry after death or five seconds without progress.
+- Increase exploration on plateaus and recover the best tested policy after sustained regression.
+- Compare distance, idle time, deaths and completions in Progress. Find the strongest evaluated save under Manage saves.
+
+Use the platform game on the combination cartridge. Other games need compatible controls, a calibrated world X value and lives. See the [benchmark and limitations](https://github.com/hawnji/RetroMLG/blob/v0.5.0/docs/platformer-0.5.0.md).
+
+This release includes the Windows CPU build.

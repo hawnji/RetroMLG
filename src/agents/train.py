@@ -449,6 +449,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-envs", type=int, default=8, help=f"parallel emulators, 1..{MAX_ENVS}")
     p.add_argument("--frame-skip", type=int, default=None,
                    help="frames per agent action (higher = faster emulation, coarser control)")
+    p.add_argument("--platformer", action="store_true", help="start a fresh rightward platformer policy")
     p.add_argument("--goal", type=json.loads, help="guided goal as JSON, or {} for original scoring")
     p.add_argument("--training-mode", choices=("standard", "smooth", "continuous"), default="standard")
     p.add_argument("--watch", action="store_true", help="show all envs live in a tiled window")
@@ -536,8 +537,17 @@ def main(argv=None) -> Path:
         raise ValueError("--minutes cannot be negative")
     if a.n_steps is not None and a.n_steps < 1:
         raise ValueError("--n-steps must be positive")
-    if a.auto_rewards and not model_path and a.config and not cfg["reward"]["rules"]:
+    if a.auto_rewards and not a.platformer and not model_path and a.config and not cfg["reward"]["rules"]:
         cfg = find_rewards_first(a.config, a.state) or cfg
+    if a.platformer:
+        if model_path:
+            raise ValueError("Start a new AI to change the controller layout. Keep your existing save.")
+        from src.rewards.platformer import preset
+        cfg = preset(cfg)
+    if cfg.get("platformer"):
+        if a.goal:
+            raise ValueError("Platformer has its own scoring. Start a separate AI for guided goals.")
+        a.curiosity = "off"
     if a.goal is not None:
         cfg["goal"] = a.goal
     if a.frame_skip:
@@ -548,6 +558,20 @@ def main(argv=None) -> Path:
         a.curiosity = "off"
     if a.state:
         cfg["state"] = as_list(a.state)
+    checks = []
+    if cfg.get("platformer"):
+        from src.rewards.platformer import validate_start
+        states = as_list(cfg.get("state"))
+        if not states:
+            raise ValueError("Choose a playable starting save for Platformer.")
+        for state in states:
+            print(f"Checking idle, random, running and jumping from {Path(state).stem}...", flush=True)
+            check = validate_start(dict(cfg, state=state))
+            print(json.dumps(check), flush=True)
+            if not check["passed"]:
+                raise ValueError("Platformer movement check failed. Choose a playable start with room to move "
+                                 "right and check the X and lives values.")
+            checks.append(check)
     slug = game_slug(cfg)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     if in_place:
@@ -565,6 +589,8 @@ def main(argv=None) -> Path:
         (run_dir / "args.json").write_text(json.dumps(meta, indent=2))
     for d in (monitor_dir, log_dir, run_dir / "checkpoints"):
         d.mkdir(parents=True, exist_ok=True)
+    if checks:
+        (run_dir / f"validation-{stamp}.json").write_text(json.dumps(checks, indent=2))
     _keep_states(cfg, run_dir)
     cfg.pop("_path", None)
     curiosity = resolve_mode(cfg, a.curiosity)
@@ -620,6 +646,11 @@ def _train(a, cfg, model_path, run_dir, monitor_dir, resume_stamp, cleanup: Exit
     history = History(run_dir / "ghosts", cfg, a.n_envs)
     cleanup.callback(history.flush)
     callbacks = [GhostCallback(history), SnapshotCallback(max(1, a.checkpoint_every // a.n_envs), run_dir / "checkpoints", cfg, rnd)]
+    coach = None
+    if cfg.get("platformer"):
+        from src.agents.platform_coach import Coach
+        coach = Coach(cfg, run_dir, cleanup, model, a.minutes)
+        callbacks.append(coach)
     if cfg.get("goal"):
         log = cleanup.enter_context((run_dir / "goals.jsonl").open("a", encoding="utf8"))
         callbacks.append(GoalLog(log, cfg["goal"]))
@@ -634,6 +665,8 @@ def _train(a, cfg, model_path, run_dir, monitor_dir, resume_stamp, cleanup: Exit
     if a.watch:
         watch = WatchCallback(a.n_envs, a.watch_fps, f"RetroMLG train: {game_slug(cfg)}", a.view, a.fullscreen,
                               a.controller, cfg["console"])
+        if coach:
+            coach.watch = watch
         watch.history = history
         watch.mode = a.training_mode
         watch.control = control if a.stop_file or a.minutes else None

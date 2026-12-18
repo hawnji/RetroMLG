@@ -144,6 +144,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "resume exited $LASTEXITCODE" }
           & $exe graphs --run $run.FullName --text | Out-Host
           if ($LASTEXITCODE -ne 0) { Get-Content dist\RetroMLG\retromlg.log; throw "graphs exited $LASTEXITCODE" }
+          & $exe train --config genesis/Airstriker-Genesis --platformer --state Level1 --timesteps 128 --n-steps 64 --n-envs 1 --record off --runs-dir dist/platform-check | Out-Host
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "dist/platform-check/*/*/best_model.zip")) { Get-Content dist\RetroMLG\retromlg.log; throw "platformer evaluation failed" }
       - if: (startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v'))
         name: Upload clean pre-test archive to GitHub Releases
         env:

@@ -41,12 +41,12 @@ class Board:
             self.ends.update(data["ends"])
 
     def submit(self, actions, path, info, score):
-        goal = info.get("goal", {})
+        goal = info.get("platform") or info.get("goal", {})
         success = bool(goal.get("success"))
         row = dict(actions=actions, path=path, score=round(float(score), 5),
-                   success=success, progress=goal.get("best", 0), ended=info.get("ended", False))
+                   success=success, progress=goal.get("distance", goal.get("best", 0)), ended=info.get("ended", False))
         self.count += 1
-        if path and row["ended"] and not success:
+        if path and row["ended"] and not success and goal.get("reason") not in ("stall", "inactive"):
             x, y = path[-1][:2]
             self.ends[f"{x//12},{y//12}"] += 1
         self.top.append(row)

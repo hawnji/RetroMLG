@@ -42,8 +42,11 @@ class StartPoint:
         body = ttk.Frame(win, padding=22)
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="Where should the AI start?", font=theme.heading_font(14)).pack(anchor="w")
-        ttk.Label(body, text=f"{self.game}    /    Every attempt starts here.", style="Muted.TLabel").pack(
-            anchor="w", pady=(4, 18))
+        self.subtitle = ttk.Label(body, text=f"{self.game}    /    Every attempt starts here.", style="Muted.TLabel")
+        self.subtitle.pack(anchor="w", pady=(4, 18))
+        self.resume = resume
+        self.practice = None
+        self.body = body
         self.box = ttk.Combobox(body, state="readonly", width=52)
         self.box.pack(fill="x")
         self.box.bind("<<ComboboxSelected>>", lambda e: self.change())
@@ -74,7 +77,34 @@ class StartPoint:
         win.bind("<Escape>", lambda e: win.destroy())
         win.grab_set()
 
+    def enable_practice(self):
+        self.win.title("Platformer training")
+        self.subtitle.configure(text="Primary start for validation and full attempts. Use a playable level.")
+        self.confirm.configure(text="Check and train" if not self.resume else "Check and continue")
+        panel = ttk.Frame(self.body)
+        panel.pack(fill="x", before=self.confirm.master, pady=(12, 0))
+        ttk.Label(panel, text="Practice difficult sections (optional)", font=theme.heading_font(10)).pack(anchor="w")
+        ttk.Label(panel, text="Select extra saves. Practice fades out for the final 20% of training.\n"
+                  "Only new ground earns points. Death or 5 seconds stuck ends a try.",
+                  style="Muted.TLabel").pack(anchor="w", pady=4)
+        self.practice = tk.Listbox(panel, height=4, selectmode="multiple", exportselection=False,
+                                   bg=theme.color("field"), fg=theme.color("fg"),
+                                   selectbackground=theme.color("accent"), selectforeground=theme.color("accent_fg"),
+                                   relief="flat", highlightthickness=1, highlightbackground=theme.color("border"))
+        self.practice.pack(fill="x")
+        self.fill_practice()
+        self.win.update_idletasks()
+        self.win.geometry(f"+{max(0,self.win.winfo_x())}+{max(0,(self.win.winfo_screenheight()-self.win.winfo_reqheight())//2)}")
+
+    def fill_practice(self):
+        if self.practice is None:
+            return
+        self.practice.delete(0, "end")
+        for name in list_states(self.game):
+            self.practice.insert("end", name)
+
     def populate(self, selected=None):
+        self.fill_practice()
         for name in list_states(self.game):
             if [name] in self.options.values():
                 continue
@@ -111,7 +141,12 @@ class StartPoint:
         self.note.configure(text="Playing… Press F5 in the game to save your position.")
 
     def accept(self):
-        names = self.options.get(self.box.get(), [])
+        names = list(self.options.get(self.box.get(), []))
+        if self.practice is not None and names:
+            for i in self.practice.curselection():
+                state = self.practice.get(i)
+                if state not in names:
+                    names.append(state)
         try:
             check_start(self.game, names)
         except (OSError, EOFError, ValueError, zlib.error) as e:

@@ -16,13 +16,16 @@ Manage saves Rename and pin AIs, watch checkpoints, branch from an earlier save 
 Performance  Click any meter for 1, 5 or 15 minutes of hardware readings and training speed.
              Live progress opens charts for reward and attempt length.
 Watch AI     Pick a saved AI to watch it play. Progress shows its training history.
-AI goals     Choose scoring, exploration or a guided target. Use Detect values for new games.
+AI goals     Choose scoring, exploration or a guided target. Use Smart Scan for new games.
              In Teach by playing press F6 at the start and F7 at the finish. Pick a changed
              value and check the target. Test for 30 seconds, then Apply goal.
              Progress shows completion rate, best progress and fastest finish.
 Standard     Wait for each learning update (default).
 Smooth       Buffer the picture while learning. Playback can lag the game.
 Continuous   Play while learning from the last batch. Experimental, can change learning quality.
+Platformer   Start a separate rightward running and jumping AI. Choose the main starting
+             save and optional practice saves. Check and train tests movement before training.
+             See Progress for distance and failures. Find Best tested under Manage saves.
 Advanced     Open the full controls and logs. Simple mode returns to your games.
 
 The top bar shows usage across the computer. N/A means the driver cannot report a reading.

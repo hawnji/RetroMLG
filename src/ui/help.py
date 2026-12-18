@@ -85,7 +85,13 @@ RetroMLG teaches an AI to play retro games, and lets you play them yourself.
    Select Track only to use a coordinate for ghosts without paying for movement.
    In Ghost View, Tab changes focus, T toggles trails and M shows failed attempts.
 
-6. Advanced opens the full controls for training, checkpoints, manual play and logs.
+6. Platformer starts a new rightward running and jumping AI in supported games.
+   Choose a primary start and optionally add practice saves before difficult sections.
+   Training checks movement first. Only new ground earns movement points.
+   Death or five seconds without new ground ends the attempt. Progress shows distance,
+   idle time, deaths and completions. Manage saves includes the best tested policy.
+
+7. Advanced opens the full controls for training, checkpoints, manual play and logs.
    Simple mode takes you back to the library.
 
 Where things are saved

@@ -70,6 +70,8 @@ class RetroMLGEnv(gym.Env):
         self.cfg = load_config(config) if isinstance(config, str) else config
         self.backend = make_backend(self.cfg)
         self.reward_fn = RamReward(self.cfg)
+        if self.reward_fn.platform:
+            self.set_practice(.65)
         self.render_mode = render_mode
         self.frame_skip = frame_skip or self.cfg["frame_skip"]
         self.max_steps = self.cfg["max_episode_steps"]
@@ -153,6 +155,11 @@ class RetroMLGEnv(gym.Env):
         info = {"vars": dict(self.vars), "start_index": getattr(self.backend, "start_index", 0)}
         if terminated or truncated:
             info["ended"] = bool(terminated)
+            if self.reward_fn.platform:
+                report = self.reward_fn.platform.report()
+                if terminated and report["reason"] == "timeout":
+                    report["reason"] = "game_over"
+                info["platform"] = report
         if self.reward_fn.objective and (terminated or truncated):
             info["goal"] = self.reward_fn.objective.report()
         return self._obs(), total, terminated, truncated, info
@@ -174,6 +181,9 @@ class RetroMLGEnv(gym.Env):
 
     def render(self):
         return self.backend.frame()
+
+    def set_practice(self, probability):
+        self.backend.practice = probability
 
     def set_smooth(self, on: bool) -> None:
         """Keep every emulator frame of a step (not just the last) so a watch window can show

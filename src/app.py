@@ -704,7 +704,10 @@ class Launcher:
             self._start_training(title, settings, resume, simple, key, states)
             if simple:
                 self.home.plans.pop(token, None)
-        return StartPoint(self, cfg, key, launch, preferred, bool(resume))
+        picker = StartPoint(self, cfg, key, launch, preferred, bool(resume))
+        if settings.get("platformer") or cfg.get("platformer"):
+            picker.enable_practice()
+        return picker
 
     def _start_training(self, title, settings, resume, simple, key, states):
         from src.ui.options import train_args
@@ -715,10 +718,14 @@ class Launcher:
         if not states:
             raise ValueError("Choose a training start first.")
         args = train_args(settings, key, states, resume=resume, stop_file=stop)
+        if settings.get("platformer"):
+            args.append("--platformer")
         if "goal" in settings:
             args += ["--goal", json.dumps(settings["goal"])]
 
         def line(text):
+            if text.startswith("Checking idle,") or text.startswith("Platformer check at "):
+                self.ui_queue.put((lambda t=text.strip(): self.home.details.configure(text=t),))
             if text.startswith("RETRO_STATUS "):
                 stats = json.loads(text.split(" ", 1)[1])
                 self.ui_queue.put((self.home.progress, title, settings.get("minutes", 0), stats))
@@ -749,6 +756,9 @@ class Launcher:
         self.start(f"Training {title}", *args, stop_file=stop, on_line=line, on_exit=done, threads=threads,
                    on_run_dir=started)
         self.home.busy = True
+        if settings.get("platformer"):
+            self.home.activity.configure(text="Checking platformer rewards…")
+            self.home.details.configure(text="Comparing idle play, random moves, running and jumping.")
         self.home.update_actions()
 
     def open_graphs(self, run: Path):
