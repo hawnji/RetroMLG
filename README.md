@@ -137,7 +137,7 @@ Imported ROMs can live in the environment, so keep your originals before replaci
 ## Windows app (no Python needed)
 
 Download `RetroMLG-windows.zip` from the [latest GitHub Release](https://github.com/hawnji/RetroMLG/releases/latest)
-and unzip it to a writable folder. For NVIDIA CUDA, download all the `RetroMLG-CUDA.7z.00*`
+and unzip it to a writable folder. When a release includes NVIDIA CUDA, download all the `RetroMLG-CUDA.7z.00*`
 parts together and extract the first part with 7-Zip. Double-click `RetroMLG.exe`. From source, `python -m src.app`
 opens the same launcher. Everything works from buttons; hover over any setting for help.
 
@@ -171,7 +171,9 @@ Releases: bump `VERSION` in `src/version.py`, then push a matching tag (`v0.2.0`
 
 Stable-Retro has no Windows wheels, so CI cross-compiles one with MinGW
 (`packaging/build_stable_retro_wheel.sh`), then `packaging/build_windows.ps1` runs PyInstaller with CPU-only
-PyTorch by default. Pass `-Cuda` for the larger NVIDIA-enabled build. Push a `v*` tag to attach the zip to a release.
+PyTorch by default. Pass `-Cuda` for a local NVIDIA-enabled build. Pushing a `v*` tag publishes only the CPU ZIP.
+To add CUDA later, run **windows-exe** manually from **main**, enter the published release tag
+and check **Build only NVIDIA CUDA**. This leaves the CPU ZIP and latest release selection unchanged.
 
 ## ROMs
 

@@ -1,7 +1,7 @@
 ## Choose your Windows download
 
 - **CPU** — Download `RetroMLG-windows.zip` and extract it to a writable folder.
-- **NVIDIA CUDA** — Download every `RetroMLG-CUDA.7z.00*` part into the same folder. Use 7-Zip to extract the **.001** file. Keep all the parts together until extraction finishes.
+- **NVIDIA CUDA** is optional. If this release includes `RetroMLG-CUDA.7z.00*` files, download every part into the same folder and extract **.001** with 7-Zip.
 
 Open **RetroMLG.exe** inside the extracted folder. Keep your previous installation until you have backed up your runs, ROMs, custom games and states.
 
