@@ -716,7 +716,7 @@ def analyse(trace: Trace, idle: Trace | None = None, console: str = "nes", frame
 # ---------------------------------------------------------------------------------------------------------
 # Using suggestions
 # ---------------------------------------------------------------------------------------------------------
-AUTO_MIN = {"score": 0.6, "progress": 0.6, "lives": 0.7, "level": 2.0}  # level: never picked automatically
+AUTO_MIN = {"health": 2., "axis_x": 2., "axis_y": 2., "score": 0.6, "progress": 0.6, "lives": 0.7, "level": 2.0}  # level: never picked automatically
 
 
 def auto_pick(suggestions: list[Suggestion]) -> list[Suggestion]:
@@ -768,6 +768,14 @@ def apply_suggestions(raw: dict, picked: list[Suggestion], end_on_life_lost: boo
             if not same:
                 ram["derived"][rename[dname]] = new_terms
                 taken.add(rename[dname])
+        if s.kind.startswith("axis_"):
+            axis = s.kind[-1]
+            tracking = raw.setdefault("tracking", {})
+            if tracking.get(axis) != rename[s.name]:
+                tracking[axis] = rename[s.name]
+                lines.append(f"Track {axis.upper()} with {rename[s.name]}")
+            if not s.rule:
+                continue
         rule = {**s.rule, "var": rename.get(s.rule["var"], s.rule["var"])}
         if auto:
             rule["auto"] = True

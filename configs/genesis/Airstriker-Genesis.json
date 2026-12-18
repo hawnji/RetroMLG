@@ -11,11 +11,13 @@
   "ram": {
     "byteswap16": true,
     "vars": {
+      "player_x": {"address": "0x0268", "type": ">u2"},
       "score":    {"address": "0x024E", "type": ">u4"},
       "lives":    {"address": "0x025A", "type": ">u2"},
       "gameover": {"address": "0x0266", "type": ">u2"}
     }
   },
+  "tracking": {"x": "player_x", "offset_x": -112, "offset_y": 196},
   "reward": {
     "rules": [
       {"var": "score", "op": "delta", "scale": 0.05},

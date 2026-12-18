@@ -150,7 +150,9 @@ class RetroMLGEnv(gym.Env):
         self._frames.append(self._process(self.backend.frame()))
         self._steps += 1
         truncated = not terminated and self._steps >= self.max_steps
-        info = {"vars": dict(self.vars)}
+        info = {"vars": dict(self.vars), "start_index": getattr(self.backend, "start_index", 0)}
+        if terminated or truncated:
+            info["ended"] = bool(terminated)
         if self.reward_fn.objective and (terminated or truncated):
             info["goal"] = self.reward_fn.objective.report()
         return self._obs(), total, terminated, truncated, info

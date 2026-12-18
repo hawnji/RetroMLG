@@ -46,6 +46,42 @@ Guided goals replace ordinary scoring and exploration. The first crossing of 25%
 earns two points each per attempt. Finishing earns ten and restarts the attempt.
 **Progress** reports completion rate, best progress and fastest finish from `goals.jsonl`.
 
+### Smart Scan and Ghost View
+
+In **AI goals → Smart Scan**, choose a playable starting save. Quick Scan checks directions
+and compares random play with idle frames. Deep Scan also tries buttons and combinations,
+selects and mutates short action sequences twice, then checks each candidate against idle
+and random controls with two fresh start delays. Teach by playing uses your own recording
+for score, progress, health, lives and level candidates. Controlled probes still start
+from the selected save. These short experiments measure the proposed points, not intent.
+Inspect the results and run the 30-second goal test before committing to a long session.
+
+Use **Track only** to map a position without a movement reward. Select a direction to
+pay for new ground in that direction. Tick the desired values and apply them. Use
+**Calibrate ghost tracking** for existing variables, offsets, scale and camera origins.
+The pixel coordinate is (world − camera) × scale + offset. Leave the camera fixed for
+screen coordinates. Use the offset alone for a fixed axis. Settings apply to new AIs.
+
+Training saves lightweight action histories to `runs/<game>/<run>/ghosts` even with video
+off. Each start and scoring setup has a separate top ten. Ranking considers completion,
+best guided progress, score and then shorter duration. Press **G** while training to
+compare the focused player against earlier attempts. Open **Ghost View** from the library
+to replay completed attempts. Previous videos cannot provide missing input histories.
+
+| Key | Ghost View |
+|---|---|
+| Space, R | Pause or restart |
+| Left / Right, drag timeline | Step or seek |
+| Up / Down | Speed from 0.25× to 4× |
+| Tab, 1–9 and 0 | Switch focus or toggle ranks 1–10 |
+| T, S, M | Toggle trails, player images and the failure heatmap |
+
+Player images are translucent 32×32 crops and may include nearby scenery. Long comparisons
+(over 24,000 combined steps) use markers to limit memory. Live training always uses markers.
+If recorded positions diverge during replay, the viewer hides the overlay. The heatmap
+counts failed terminal positions and detected life losses, excluding timeouts and successes.
+Elapsed times assume 60 game frames per second.
+
 ### Performance
 
 Click **Performance** or any meter to see the last 1, 5 or 15 minutes of CPU, RAM,
